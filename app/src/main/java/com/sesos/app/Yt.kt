@@ -66,7 +66,7 @@ object Yt {
 
     suspend fun searchSongs(query: String): List<Track> {
         val q = query.replace('\n', ' ').trim()
-        return tracks(flat("ytsearch30:$q", 30))
+        return tracks(flat("ytsearch20:$q", 20))
     }
 
     suspend fun searchPlaylists(query: String): List<Playlist> {

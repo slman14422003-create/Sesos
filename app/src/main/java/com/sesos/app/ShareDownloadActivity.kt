@@ -18,6 +18,11 @@ class ShareDownloadActivity : ComponentActivity() {
         setContent { SharePopup(vm) { finish() } }
     }
 
+    override fun finish() {
+        super.finish()
+        overridePendingTransition(0, 0)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

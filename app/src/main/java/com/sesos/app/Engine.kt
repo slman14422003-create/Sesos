@@ -7,6 +7,7 @@ import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -85,6 +86,11 @@ object Engine {
         try {
             val last = ctx.getSharedPreferences("sesos_prefs", Context.MODE_PRIVATE).getLong("ytdlp_updated_at", 0L)
             if (System.currentTimeMillis() - last < 12L * 3600_000L) return
+            // never compete with the user's first analyze/download right after launch
+            delay(90_000)
+            var waited = 0
+            while (DownloadCenter.items.value.any { it.status == Status.RUNNING } && waited < 20) { delay(30_000); waited++ }
+            if (DownloadCenter.items.value.any { it.status == Status.RUNNING }) return
             updateYtDlp(ctx)
         } catch (t: Throwable) {
             android.util.Log.w("Sesos", "auto update skipped: " + t.message)
@@ -127,14 +133,23 @@ object Engine {
         req.addOption("--sleep-requests", "1")
     }
 
+    private val infoCache = object : LinkedHashMap<String, Pair<Long, MediaInfo>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, MediaInfo>>?) = size > 20
+    }
+
     suspend fun analyze(url: String): MediaInfo = withContext(Dispatchers.IO) {
+        synchronized(infoCache) { infoCache[url] }?.let { (t, mi) ->
+            if (System.currentTimeMillis() - t < 600_000L) return@withContext mi
+        }
         await()
         try {
             val req = YoutubeDLRequest(url)
             req.addOption("--no-playlist")
             req.addOption("--no-warnings")
-            req.addOption("--socket-timeout", "20")
-            if (isYoutube(url)) req.addOption("--extractor-args", "youtube:player_client=" + ytClients[0])
+            req.addOption("--socket-timeout", "10")
+            req.addOption("--retries", "2")
+            req.addOption("--extractor-retries", "1")
+            if (isYoutube(url)) req.addOption("--extractor-args", "youtube:player_client=" + ytClients[0] + ";skip=translated_subs")
             applyAuth(req, url)
             val info = YoutubeDL.getInstance().getInfo(req)
             val formats = info.formats.orEmpty()
@@ -142,7 +157,7 @@ object Engine {
             val heights = vf.map { it.height }.filter { it > 0 }.distinct().sortedDescending().take(6)
             val hasAudio = formats.any { !it.acodec.isNullOrEmpty() && it.acodec != "none" }
             val hasVideo = vf.isNotEmpty()
-            MediaInfo(
+            val result = MediaInfo(
                 pageUrl = url,
                 title = info.title ?: "Sesos",
                 thumbnail = info.thumbnail,
@@ -153,6 +168,8 @@ object Engine {
                 hasAudio = hasAudio || hasVideo,
                 imageUrl = if (!hasVideo && !hasAudio) info.thumbnail else null
             )
+            synchronized(infoCache) { infoCache[url] = System.currentTimeMillis() to result }
+            result
         } catch (e: Exception) {
             // yt-dlp found no video (photo posts, direct image links...) -> try the page's image
             fallbackImage(url) ?: throw e
@@ -250,8 +267,14 @@ object Engine {
         req.addOption("--fragment-retries", "5")
         req.addOption("--extractor-retries", "3")
         req.addOption("--socket-timeout", "20")
-        req.addOption("--concurrent-fragments", "4")
-        if (ytClient != null) req.addOption("--extractor-args", "youtube:player_client=$ytClient")
+        req.addOption("--concurrent-fragments", "8")
+        req.addOption("--buffer-size", "256K")
+        if (ytClient != null) {
+            req.addOption("--extractor-args", "youtube:player_client=$ytClient;skip=translated_subs")
+            // YouTube throttles long single streams: small chunks + re-extract when speed collapses
+            req.addOption("--http-chunk-size", "10M")
+            req.addOption("--throttled-rate", "100K")
+        }
         applyAuthBlocking(req, info.pageUrl)
         val name = if (all) "%(playlist_index)s - %(title).70s [%(id)s].%(ext)s" else "%(title).70s [%(id)s].%(ext)s"
         req.addOption("-o", File(tmpDir, name).absolutePath)

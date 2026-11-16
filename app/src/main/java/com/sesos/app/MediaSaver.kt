@@ -43,7 +43,7 @@ object MediaSaver {
             }
             val resolver = ctx.contentResolver
             val uri = resolver.insert(collection, values) ?: throw IllegalStateException("MediaStore insert failed")
-            resolver.openOutputStream(uri)!!.use { out -> file.inputStream().use { it.copyTo(out) } }
+            resolver.openOutputStream(uri)!!.use { out -> file.inputStream().use { it.copyTo(out, 256 * 1024) } }
             val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
             resolver.update(uri, done, null, null)
             return uri to mime

@@ -1,6 +1,18 @@
 package com.sesos.app.ui
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -70,6 +82,23 @@ fun SharePopup(vm: MainViewModel, onClose: () -> Unit) {
     LaunchedEffect(Unit) { visible = true }
     val scrimSource = remember { MutableInteractionSource() }
     val sheetSource = remember { MutableInteractionSource() }
+    val scope = rememberCoroutineScope()
+    val dragY = remember { Animatable(0f) }
+    var sheetH by remember { mutableStateOf(0) }
+    var closing by remember { mutableStateOf(false) }
+    fun dismiss() {
+        if (closing) return
+        closing = true
+        scope.launch {
+            dragY.animateTo(if (sheetH > 0) sheetH.toFloat() else 2000f, tween(170))
+            onClose()
+        }
+    }
+    BackHandler { dismiss() }
+    val dragState = rememberDraggableState { d ->
+        if (!closing) scope.launch { dragY.snapTo((dragY.value + d).coerceAtLeast(0f)) }
+    }
+    val scrimAlpha = 0.6f * (1f - (if (sheetH > 0) (dragY.value / sheetH).coerceIn(0f, 1f) else 0f))
 
     val started = vm.popupStartedAt
     val item = if (started > 0L) items.firstOrNull { (it.id.substringBefore('-').toLongOrNull() ?: 0L) >= started } else null
@@ -80,8 +109,8 @@ fun SharePopup(vm: MainViewModel, onClose: () -> Unit) {
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color(0x99000000))
-                .clickable(interactionSource = scrimSource, indication = null) { onClose() },
+                .background(Color.Black.copy(alpha = scrimAlpha))
+                .clickable(interactionSource = scrimSource, indication = null) { dismiss() },
             contentAlignment = Alignment.BottomCenter
         ) {
             AnimatedVisibility(
@@ -91,6 +120,16 @@ fun SharePopup(vm: MainViewModel, onClose: () -> Unit) {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onSizeChanged { sheetH = it.height }
+                        .offset { IntOffset(0, dragY.value.roundToInt()) }
+                        .draggable(
+                            state = dragState,
+                            orientation = Orientation.Vertical,
+                            onDragStopped = { v ->
+                                if (dragY.value > sheetH * 0.25f || v > 1000f) dismiss()
+                                else dragY.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 500f))
+                            }
+                        )
                         .clickable(interactionSource = sheetSource, indication = null) {},
                     shape = RoundedCornerShape(topStart = Corners.pill, topEnd = Corners.pill),
                     color = MaterialTheme.colorScheme.surface,
@@ -109,7 +148,7 @@ fun SharePopup(vm: MainViewModel, onClose: () -> Unit) {
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Sesos", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                            CircleButton(onClick = onClose, size = 36.dp) {
+                            CircleButton(onClick = { dismiss() }, size = 36.dp) {
                                 Icon(
                                     Icons.Filled.Close,
                                     contentDescription = stringResource(R.string.close),
@@ -118,10 +157,10 @@ fun SharePopup(vm: MainViewModel, onClose: () -> Unit) {
                             }
                         }
                         when {
-                            started > 0L -> ProgressBlock(item, onClose) { d -> ctx.open(d) }
-                            err != null -> ErrorBlock(err, onClose) {
+                            started > 0L -> ProgressBlock(item, { dismiss() }) { d -> ctx.open(d) }
+                            err != null -> ErrorBlock(err, { dismiss() }) {
                                 ctx.startActivity(Intent(ctx, MainActivity::class.java))
-                                onClose()
+                                dismiss()
                             }
                             info != null && !vm.loading -> OptionsBlock(info, vm)
                             else -> Busy(stringResource(R.string.analyzing))
