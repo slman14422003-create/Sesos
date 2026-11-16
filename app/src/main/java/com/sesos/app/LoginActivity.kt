@@ -192,7 +192,10 @@ private fun LoginScreen(site: Site, onClose: () -> Unit) {
                                 settings.loadWithOverviewMode = true
                                 settings.javaScriptCanOpenWindowsAutomatically = true
                                 settings.setSupportMultipleWindows(true)
-                                settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                settings.allowFileAccess = false
+                                settings.allowContentAccess = false
+                                settings.setGeolocationEnabled(false)
                                 setBackgroundColor(android.graphics.Color.WHITE)
                                 if (android.os.Build.VERSION.SDK_INT >= 29) {
                                     @Suppress("DEPRECATION")

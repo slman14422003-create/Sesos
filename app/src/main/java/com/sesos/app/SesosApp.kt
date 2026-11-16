@@ -14,7 +14,7 @@ class SesosApp : Application() {
         super.onCreate()
         CookieStore.init(this)
         // leftovers of interrupted downloads would otherwise pile up forever
-        appScope.launch(Dispatchers.IO) { try { java.io.File(cacheDir, "dl").deleteRecursively() } catch (_: Throwable) {} }
+        appScope.launch(Dispatchers.IO) { try { java.io.File(cacheDir, "dl").deleteRecursively(); java.io.File(cacheDir, "info").deleteRecursively() } catch (_: Throwable) {} }
         appScope.launch(Dispatchers.IO) {
             Engine.init(this@SesosApp)
             // refresh yt-dlp quietly in the background so site changes never break downloads

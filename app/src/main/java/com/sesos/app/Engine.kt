@@ -13,7 +13,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -71,7 +73,7 @@ object Engine {
         updateLock.withLock {
             updating.value = true
             try {
-                val status = YoutubeDL.getInstance().updateYoutubeDL(ctx, YoutubeDL.UpdateChannel.NIGHTLY)
+                val status = YoutubeDL.getInstance().updateYoutubeDL(ctx, YoutubeDL.UpdateChannel.STABLE)
                 ctx.getSharedPreferences("sesos_prefs", Context.MODE_PRIVATE)
                     .edit().putLong("ytdlp_updated_at", System.currentTimeMillis()).apply()
                 status?.name ?: "UNKNOWN"
@@ -133,6 +135,23 @@ object Engine {
         req.addOption("--sleep-requests", "1")
     }
 
+    private fun infoFileFor(url: String): File {
+        val d = File(appCtx!!.cacheDir, "info").apply { mkdirs() }
+        val h = MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
+        return File(d, "$h.json")
+    }
+
+    private fun saveInfoJson(url: String, json: String) {
+        try { infoFileFor(url).writeText(json) } catch (_: Throwable) {}
+    }
+
+    /** The analysed info of this link (valid ~15 min) lets the download skip a second full extraction. */
+    private fun freshInfoFile(url: String): File? = try {
+        infoFileFor(url).takeIf { it.isFile && System.currentTimeMillis() - it.lastModified() < 15 * 60_000L }
+    } catch (_: Throwable) { null }
+
+    fun clearInfo(url: String) { try { infoFileFor(url).delete() } catch (_: Throwable) {} }
+
     private val infoCache = object : LinkedHashMap<String, Pair<Long, MediaInfo>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, MediaInfo>>?) = size > 20
     }
@@ -144,6 +163,7 @@ object Engine {
         await()
         try {
             val req = YoutubeDLRequest(url)
+            req.addOption("--dump-json")
             req.addOption("--no-playlist")
             req.addOption("--no-warnings")
             req.addOption("--socket-timeout", "10")
@@ -151,22 +171,33 @@ object Engine {
             req.addOption("--extractor-retries", "1")
             if (isYoutube(url)) req.addOption("--extractor-args", "youtube:player_client=" + ytClients[0] + ";skip=translated_subs")
             applyAuth(req, url)
-            val info = YoutubeDL.getInstance().getInfo(req)
-            val formats = info.formats.orEmpty()
-            val vf = formats.filter { !it.vcodec.isNullOrEmpty() && it.vcodec != "none" }
-            val heights = vf.map { it.height }.filter { it > 0 }.distinct().sortedDescending().take(6)
-            val hasAudio = formats.any { !it.acodec.isNullOrEmpty() && it.acodec != "none" }
-            val hasVideo = vf.isNotEmpty()
+            val raw = YoutubeDL.getInstance().execute(req, "an-" + System.nanoTime()) { _, _, _ -> }.out
+            val brace = raw.indexOf('{')
+            if (brace < 0) throw IllegalStateException("empty response")
+            val json = raw.substring(brace).trim()
+            val jo = JSONObject(json)
+            saveInfoJson(url, json)
+            val fa = jo.optJSONArray("formats")
+            var hasV = false; var hasA = false
+            val hs = HashSet<Int>()
+            if (fa != null) for (i in 0 until fa.length()) {
+                val f = fa.optJSONObject(i) ?: continue
+                val vc = f.optString("vcodec", "none"); val ac = f.optString("acodec", "none")
+                if (vc.isNotEmpty() && vc != "none" && vc != "null") { hasV = true; val h = f.optInt("height", 0); if (h > 0) hs.add(h) }
+                if (ac.isNotEmpty() && ac != "none" && ac != "null") hasA = true
+            }
+            val thumb = jo.optString("thumbnail", "").takeIf { it.isNotBlank() && it != "null" }
+            val heights = hs.sortedDescending().take(6)
             val result = MediaInfo(
                 pageUrl = url,
-                title = info.title ?: "Sesos",
-                thumbnail = info.thumbnail,
-                uploader = info.uploader,
-                duration = info.duration,
+                title = jo.optString("title", "").takeIf { it.isNotBlank() && it != "null" } ?: "Sesos",
+                thumbnail = thumb,
+                uploader = jo.optString("uploader", "").takeIf { it.isNotBlank() && it != "null" },
+                duration = jo.optDouble("duration", 0.0).toInt(),
                 heights = heights,
-                hasVideo = hasVideo,
-                hasAudio = hasAudio || hasVideo,
-                imageUrl = if (!hasVideo && !hasAudio) info.thumbnail else null
+                hasVideo = hasV,
+                hasAudio = hasA || hasV,
+                imageUrl = if (!hasV && !hasA) thumb else null
             )
             synchronized(infoCache) { infoCache[url] = System.currentTimeMillis() to result }
             result
@@ -224,10 +255,11 @@ object Engine {
         var lastError: Throwable? = null
         var updatedOnce = false
         var attempt = 0
+        var infoFile: File? = if (!all && info.pageUrl.isNotBlank()) freshInfoFile(info.pageUrl) else null
         while (attempt < clients.size) {
             if (DownloadCenter.canceled.contains(id)) throw IllegalStateException("canceled")
             Site.forUrl(info.pageUrl)?.let { if (CookieStore.hasSession(it)) Throttle.awaitSlot() }
-            val req = buildRequest(info, kind, height, all, tmpDir, clients[attempt])
+            val req = buildRequest(info, kind, height, all, tmpDir, clients[attempt], infoFile)
             try {
                 YoutubeDL.getInstance().execute(req, id) { p, _, _ ->
                     if (p >= 0f) progress((p / 100f).coerceIn(0f, 1f))
@@ -239,6 +271,8 @@ object Engine {
                 // A playlist with some unavailable items still yields the rest.
                 if (all && outputs(tmpDir).isNotEmpty()) { lastError = null; break }
                 lastError = e
+                // stale/unusable saved info: redo with a normal full extraction, same client
+                if (infoFile != null) { infoFile = null; outputs(tmpDir).forEach { it.delete() }; continue }
                 // first sign of a site change: pull the newest yt-dlp once, then retry the same client
                 if (!updatedOnce && needsEngineUpdate(e.message ?: "")) {
                     updatedOnce = true
@@ -250,6 +284,7 @@ object Engine {
                 attempt++
             }
         }
+        clearInfo(info.pageUrl)
         lastError?.let { throw it }
         val files = outputs(tmpDir)
         if (files.isEmpty()) throw IllegalStateException("no output file")
@@ -257,9 +292,10 @@ object Engine {
     }
 
     private fun buildRequest(
-        info: MediaInfo, kind: Kind, height: Int?, all: Boolean, tmpDir: File, ytClient: String?
+        info: MediaInfo, kind: Kind, height: Int?, all: Boolean, tmpDir: File, ytClient: String?, infoFile: File? = null
     ): YoutubeDLRequest {
-        val req = YoutubeDLRequest(info.pageUrl)
+        val req = if (infoFile != null) YoutubeDLRequest(emptyList<String>()) else YoutubeDLRequest(info.pageUrl)
+        if (infoFile != null) req.addOption("--load-info-json", infoFile.absolutePath)
         if (!all) req.addOption("--no-playlist")
         req.addOption("--no-mtime")
         req.addOption("--no-warnings")

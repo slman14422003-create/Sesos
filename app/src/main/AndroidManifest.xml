@@ -20,7 +20,9 @@
         android:label="Sesos"
         android:supportsRtl="true"
         android:theme="@style/Theme.Sesos"
-        android:usesCleartextTraffic="true">
+        android:usesCleartextTraffic="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false">
 
         <activity
             android:name=".MainActivity"
