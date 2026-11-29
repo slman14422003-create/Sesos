@@ -40,6 +40,24 @@ object Engine {
         "ios,web_safari"
     )
 
+    // the YouTube client that worked last goes first next time, so a failing default is not retried on every request
+    @Volatile private var preferredClient = -1
+
+    private fun orderedClients(): List<String> {
+        if (preferredClient < 0) {
+            preferredClient = appCtx?.getSharedPreferences("sesos_prefs", Context.MODE_PRIVATE)?.getInt("yt_client_ok", 0) ?: 0
+        }
+        val i = preferredClient.coerceIn(0, ytClients.lastIndex)
+        return listOf(ytClients[i]) + ytClients.filterIndexed { k, _ -> k != i }
+    }
+
+    private fun markClientOk(client: String?) {
+        val i = ytClients.indexOf(client)
+        if (i < 0 || i == preferredClient) return
+        preferredClient = i
+        appCtx?.getSharedPreferences("sesos_prefs", Context.MODE_PRIVATE)?.edit()?.putInt("yt_client_ok", i)?.apply()
+    }
+
     fun init(app: Application) {
         appCtx = app
         try {
@@ -169,9 +187,11 @@ object Engine {
             req.addOption("--socket-timeout", "10")
             req.addOption("--retries", "2")
             req.addOption("--extractor-retries", "1")
-            if (isYoutube(url)) req.addOption("--extractor-args", "youtube:player_client=" + ytClients[0] + ";skip=translated_subs")
+            val client = if (isYoutube(url)) orderedClients()[0] else null
+            if (client != null) req.addOption("--extractor-args", "youtube:player_client=$client;skip=translated_subs")
             applyAuth(req, url)
             val raw = YoutubeDL.getInstance().execute(req, "an-" + System.nanoTime()) { _, _, _ -> }.out
+            markClientOk(client)
             val brace = raw.indexOf('{')
             if (brace < 0) throw IllegalStateException("empty response")
             val json = raw.substring(brace).trim()
@@ -253,7 +273,7 @@ object Engine {
             if (p >= 1f || p - lastSent >= 0.01f) { lastSent = p; onEta(lastEta); onProgress(p) }
         }
 
-        val clients: List<String?> = if (isYoutube(info.pageUrl)) ytClients else listOf(null)
+        val clients: List<String?> = if (isYoutube(info.pageUrl)) orderedClients() else listOf(null)
         var lastError: Throwable? = null
         var updatedOnce = false
         var attempt = 0
@@ -289,6 +309,7 @@ object Engine {
         }
         clearInfo(info.pageUrl)
         lastError?.let { throw it }
+        if (isYoutube(info.pageUrl)) markClientOk(clients.getOrNull(attempt))
         val files = outputs(tmpDir)
         if (files.isEmpty()) throw IllegalStateException("no output file")
         files
@@ -335,17 +356,38 @@ object Engine {
 
     val streamAttempts: Int get() = ytClients.size
 
-    /** Direct playable URL (progressive mp4 <=480p with audio, or HLS) for the in-app preview. */
+    private val streamCache = object : LinkedHashMap<String, Pair<Long, String>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, String>>?) = size > 30
+    }
+
+    /**
+     * Direct playable URL (progressive mp4 <=480p with audio, or HLS) for the in-app preview.
+     * The resolved link is cached, and the full info is saved so a download right after the preview skips extraction.
+     */
     suspend fun streamUrl(url: String, attempt: Int): String = withContext(Dispatchers.IO) {
+        if (attempt == 0) synchronized(streamCache) { streamCache[url] }?.let { (t, u) ->
+            if (System.currentTimeMillis() - t < 20 * 60_000L) return@withContext u
+        }
         await()
+        val client = if (isYoutube(url)) orderedClients()[attempt.coerceIn(0, ytClients.lastIndex)] else null
         val req = YoutubeDLRequest(url)
+        req.addOption("--dump-single-json")
         req.addOption("--no-playlist")
         req.addOption("--no-warnings")
-        req.addOption("--socket-timeout", "20")
+        req.addOption("--socket-timeout", "10")
+        req.addOption("--extractor-retries", "1")
         req.addOption("-f", "b[ext=mp4][height<=480]/b[height<=480]/b[ext=mp4]/b")
-        if (isYoutube(url)) req.addOption("--extractor-args", "youtube:player_client=" + ytClients[attempt.coerceIn(0, ytClients.lastIndex)])
-        val info = YoutubeDL.getInstance().getInfo(req)
-        info.url?.takeIf { it.isNotBlank() } ?: throw IllegalStateException("no stream url")
+        if (client != null) req.addOption("--extractor-args", "youtube:player_client=$client;skip=translated_subs")
+        val raw = YoutubeDL.getInstance().execute(req, "st-" + System.nanoTime()) { _, _, _ -> }.out
+        val brace = raw.indexOf('{')
+        if (brace < 0) throw IllegalStateException("empty response")
+        val json = raw.substring(brace).trim()
+        val stream = JSONObject(json).optString("url", "").takeIf { it.isNotBlank() && it != "null" }
+            ?: throw IllegalStateException("no stream url")
+        saveInfoJson(url, json)
+        markClientOk(client)
+        synchronized(streamCache) { streamCache[url] = System.currentTimeMillis() to stream }
+        stream
     }
 
     private fun outputs(dir: File): List<File> = dir.listFiles().orEmpty().filter {

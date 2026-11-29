@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,12 +47,14 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.sesos.app.Engine
 import com.sesos.app.R
 import com.sesos.app.Yt
+import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
 
 private const val UA =
@@ -72,7 +76,9 @@ fun VideoPreviewDialog(
 
     val player = remember(track.id) {
         val http = DefaultHttpDataSource.Factory().setUserAgent(UA).setAllowCrossProtocolRedirects(true)
-        ExoPlayer.Builder(ctx).setMediaSourceFactory(DefaultMediaSourceFactory(http)).build().apply {
+        // start playing after ~0.8s of data instead of the 2.5s default
+        val load = DefaultLoadControl.Builder().setBufferDurationsMs(10_000, 30_000, 800, 1_500).build()
+        ExoPlayer.Builder(ctx).setLoadControl(load).setMediaSourceFactory(DefaultMediaSourceFactory(http)).build().apply {
             playWhenReady = true
         }
     }
@@ -147,6 +153,13 @@ fun VideoPreviewDialog(
                         }
                     )
                     if (loading && !failed) {
+                        AsyncImage(
+                            model = track.thumb,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            alpha = 0.55f,
+                            modifier = Modifier.fillMaxSize()
+                        )
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                             CircularProgressIndicator(Modifier.size(32.dp), color = Color.White, strokeWidth = 3.dp)
                             Text(stringResource(R.string.preview_loading), color = Color.White, style = MaterialTheme.typography.bodySmall)
