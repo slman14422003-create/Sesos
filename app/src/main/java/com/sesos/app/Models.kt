@@ -3,6 +3,8 @@ package com.sesos.app
 enum class Kind { VIDEO, AUDIO, IMAGE }
 enum class Status { RUNNING, DONE, ERROR, CANCELED }
 
+data class StreamSource(val video: String, val audio: String? = null, val hls: Boolean = false)
+
 data class MediaInfo(
     val pageUrl: String,
     val title: String,
@@ -12,7 +14,9 @@ data class MediaInfo(
     val heights: List<Int>,
     val hasVideo: Boolean,
     val hasAudio: Boolean,
-    val imageUrl: String?
+    val imageUrl: String?,
+    val stream: StreamSource? = null,
+    val directUrl: String? = null
 )
 
 data class DownloadItem(

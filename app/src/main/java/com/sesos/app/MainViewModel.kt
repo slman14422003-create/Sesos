@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
@@ -18,6 +19,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var message by mutableStateOf<String?>(null)
     var downloadAll by mutableStateOf(false)
     var popupStartedAt by mutableStateOf(0L)
+    var playerFailed by mutableStateOf(false)
+    var playerGen by mutableStateOf(0)
+    private var playRetries = 0
 
     private fun str(id: Int, vararg args: Any): String = LocaleHelper.wrap(getApplication<Application>()).getString(id, *args)
 
@@ -35,15 +39,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         url = u
         val my = ++seq
         loading = true; refining = false; error = null; info = null
+        playerFailed = false; playRetries = 0
         viewModelScope.launch {
             // full yt-dlp analysis runs in parallel; the quick YouTube info (title, thumbnail, usual qualities) shows at once
+            var done = false
             val full = async { try { Result.success(Engine.analyze(u)) } catch (t: Throwable) { Result.failure(t) } }
-            val quick = Engine.quickInfo(u)
-            if (my != seq) return@launch
-            if (quick != null && !full.isCompleted) {
-                info = quick; loading = false; refining = true
+            launch {
+                val quick = Engine.quickInfo(u)
+                if (my == seq && !done && quick != null && info == null) {
+                    info = quick; loading = false; refining = true
+                }
             }
             val r = full.await()
+            done = true
             if (my != seq) return@launch
             r.onSuccess { info = it }
             r.onFailure { t ->
@@ -57,6 +65,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             loading = false; refining = false
         }
+    }
+
+    fun onPlayerError() {
+        val i = info ?: return
+        if (playRetries >= 2) { playerFailed = true; return }
+        playRetries++
+        val my = seq
+        Engine.invalidate(url)
+        Engine.invalidate(i.pageUrl)
+        Engine.rotateClient()
+        refining = true
+        viewModelScope.launch {
+            try {
+                val r = Engine.analyze(url)
+                if (my == seq) { info = r; playerGen++ }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                if (my == seq) playerFailed = true
+            }
+            if (my == seq) refining = false
+        }
+    }
+
+    fun retryPlayer() {
+        playRetries = 0
+        playerFailed = false
+        onPlayerError()
     }
 
     fun download(kind: Kind, height: Int? = null) {

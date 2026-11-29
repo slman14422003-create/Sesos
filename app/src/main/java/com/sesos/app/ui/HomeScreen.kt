@@ -140,23 +140,6 @@ fun HomeScreen(vm: MainViewModel, s: SearchViewModel) {
             }
         }
     }
-
-    s.preview?.let { t ->
-        VideoPreviewDialog(
-            track = t,
-            onDismiss = { s.preview = null },
-            onDownloadAudio = { startTrackDownload(ctx, t); vm.message = started; s.preview = null },
-            onDownloadVideo = {
-                DownloadService.start(
-                    ctx,
-                    MediaInfo(t.url, t.title, t.thumb, t.channel, t.duration, emptyList(), true, true, null),
-                    Kind.VIDEO, null, false
-                )
-                vm.message = started
-                s.preview = null
-            }
-        )
-    }
 }
 
 @Composable
@@ -341,7 +324,7 @@ private fun LazyListScope.searchSection(
             s.songsError?.let { e -> item { ErrorText(stringResource(R.string.search_failed, e)) } }
             if (!s.songsLoading && s.songsError == null && s.songs.isEmpty()) item { EmptyText(stringResource(R.string.no_results)) }
             items(s.songs, key = { it.id }) { t ->
-                TrackRow(t, Modifier.animateItem(), downloads.firstOrNull { it.url == t.url && it.kind == Kind.AUDIO }, { s.openOptions(t, vm) }, { s.preview = t }) {
+                TrackRow(t, Modifier.animateItem(), downloads.firstOrNull { it.url == t.url && it.kind == Kind.AUDIO }, { s.openOptions(t, vm) }, { s.openOptions(t, vm) }) {
                     onTrackDownload(t)
                 }
             }
@@ -398,7 +381,7 @@ private fun LazyListScope.playlistSection(
     s.tracksError?.let { e -> item { ErrorText(stringResource(R.string.search_failed, e)) } }
     if (!s.tracksLoading && s.tracksError == null && s.tracks.isEmpty()) item { EmptyText(stringResource(R.string.no_results)) }
     items(s.tracks, key = { it.id }) { t ->
-        TrackRow(t, Modifier.animateItem(), downloads.firstOrNull { it.url == t.url && it.kind == Kind.AUDIO }, { s.openOptions(t, vm) }, { s.preview = t }) {
+        TrackRow(t, Modifier.animateItem(), downloads.firstOrNull { it.url == t.url && it.kind == Kind.AUDIO }, { s.openOptions(t, vm) }, { s.openOptions(t, vm) }) {
             onTrackDownload(t)
         }
     }

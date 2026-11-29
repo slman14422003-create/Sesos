@@ -284,7 +284,11 @@ internal fun FormatList(
 internal fun InfoCard(info: MediaInfo, vm: MainViewModel) {
     SesosCard {
         Column(Modifier.padding(Spacing.md), verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-            VideoThumb(info.thumbnail, info.duration)
+            if (info.hasVideo && (info.stream != null || vm.refining)) {
+                InlinePlayer(info, vm.playerGen, vm.playerFailed, { vm.onPlayerError() }, { vm.retryPlayer() })
+            } else {
+                VideoThumb(info.thumbnail, info.duration)
+            }
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
                 Text(info.title, style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 if (!info.uploader.isNullOrBlank()) Text(

@@ -51,7 +51,8 @@ class DownloadService : Service() {
             pageUrl = intent.getStringExtra(EX_URL) ?: return START_NOT_STICKY,
             title = intent.getStringExtra(EX_TITLE) ?: "Sesos",
             thumbnail = null, uploader = null, duration = 0, heights = emptyList(),
-            hasVideo = false, hasAudio = false, imageUrl = intent.getStringExtra(EX_IMAGE)
+            hasVideo = false, hasAudio = false, imageUrl = intent.getStringExtra(EX_IMAGE),
+            directUrl = intent.getStringExtra(EX_DIRECT)
         )
 
         active.incrementAndGet()
@@ -126,6 +127,7 @@ class DownloadService : Service() {
         const val EX_ALL = "all"
         const val EX_IMAGE = "image"
         const val EX_THUMB = "thumb"
+        const val EX_DIRECT = "direct"
 
         fun start(ctx: Context, info: MediaInfo, kind: Kind, height: Int?, all: Boolean) {
             val i = Intent(ctx, DownloadService::class.java)
@@ -137,6 +139,7 @@ class DownloadService : Service() {
                 .putExtra(EX_ALL, all)
                 .putExtra(EX_IMAGE, info.imageUrl)
                 .putExtra(EX_THUMB, info.thumbnail)
+                .putExtra(EX_DIRECT, info.directUrl)
             try {
                 ContextCompat.startForegroundService(ctx, i)
             } catch (t: Throwable) {

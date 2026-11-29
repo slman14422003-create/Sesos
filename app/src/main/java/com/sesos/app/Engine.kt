@@ -159,6 +159,156 @@ object Engine {
         req.addOption("--sleep-requests", "1")
     }
 
+    private data class Auth(val cookies: Boolean, val ua: Boolean)
+    private data class Attempt(val url: String, val client: String?, val auth: Auth)
+
+    private val defaultAuth = Auth(true, true)
+    // Facebook: the phone user agent of the login session makes the page layout differ from what yt-dlp parses
+    private val fbModes = listOf(Auth(true, false), Auth(true, true), Auth(false, false))
+    @Volatile private var fbMode = -1
+
+    private fun fbModeOrder(): List<Auth> {
+        if (fbMode < 0) fbMode = appCtx?.getSharedPreferences("sesos_prefs", Context.MODE_PRIVATE)?.getInt("fb_mode_ok", 0) ?: 0
+        val i = fbMode.coerceIn(0, fbModes.lastIndex)
+        return listOf(fbModes[i]) + fbModes.filterIndexed { k, _ -> k != i }
+    }
+
+    private fun markFbOk(a: Auth) {
+        val i = fbModes.indexOf(a)
+        if (i < 0 || i == fbMode) return
+        fbMode = i
+        appCtx?.getSharedPreferences("sesos_prefs", Context.MODE_PRIVATE)?.edit()?.putInt("fb_mode_ok", i)?.apply()
+    }
+
+    private fun authFor(url: String): Auth =
+        if (Site.forUrl(url) == Site.FACEBOOK) fbModeOrder().first() else defaultAuth
+
+    private fun applyAuthWith(req: YoutubeDLRequest, url: String, auth: Auth, sleep: Boolean) {
+        val site = Site.forUrl(url) ?: return
+        if (!auth.cookies || !CookieStore.hasSession(site)) return
+        req.addOption("--cookies", CookieStore.file(site).absolutePath)
+        if (auth.ua) CookieStore.userAgent()?.let { req.addOption("--user-agent", it) }
+        if (sleep) req.addOption("--sleep-requests", "1")
+    }
+
+    private fun isFacebook(url: String) = Site.forUrl(url) == Site.FACEBOOK
+
+    private fun fbNormalize(url: String): String {
+        if (!isFacebook(url)) return url
+        val host = try { android.net.Uri.parse(url).host?.lowercase() } catch (_: Exception) { null } ?: return url
+        if (host == "fb.watch" || host.endsWith(".fb.watch")) return url
+        var u = url.replace(Regex("^https?://[^/]+", RegexOption.IGNORE_CASE), "https://www.facebook.com")
+        val q = u.substringAfter('?', "").substringBefore('#')
+        if (q.isNotEmpty()) {
+            val keep = setOf("v", "story_fbid", "id", "fbid", "set", "video_id")
+            val kept = q.split('&').filter { it.substringBefore('=') in keep }
+            u = u.substringBefore('?') + if (kept.isEmpty()) "" else "?" + kept.joinToString("&")
+        }
+        return u.substringBefore('#')
+    }
+
+    private fun fbCandidates(url: String): List<String> {
+        val n = fbNormalize(url)
+        val out = LinkedHashSet<String>()
+        out.add(n)
+        val id = Regex("(?:/reel/|/videos/(?:[^/]+/)?|[?&]v=)(\\d{6,})").find(n)?.groupValues?.get(1)
+        if (id != null) {
+            out.add("https://www.facebook.com/watch/?v=$id")
+            out.add("https://www.facebook.com/reel/$id")
+        }
+        return out.toList()
+    }
+
+    private fun attemptsFor(url: String): List<Attempt> {
+        if (isYoutube(url)) return orderedClients().map { Attempt(url, it, defaultAuth) }
+        if (isFacebook(url)) {
+            val cands = fbCandidates(url)
+            val modes = if (CookieStore.hasSession(Site.FACEBOOK)) fbModeOrder() else listOf(Auth(false, false))
+            val out = ArrayList<Attempt>()
+            for (m in modes) out.add(Attempt(cands[0], null, m))
+            for (c in cands.drop(1)) out.add(Attempt(c, null, modes[0]))
+            return out
+        }
+        return listOf(Attempt(url, null, defaultAuth))
+    }
+
+    private fun cookieHeader(site: Site): String? {
+        val f = CookieStore.file(site)
+        if (!f.exists()) return null
+        val parts = f.readLines().filter { !it.startsWith("#") || it.startsWith("#HttpOnly_") }.mapNotNull { l ->
+            val c = l.removePrefix("#HttpOnly_").split('\t')
+            if (c.size >= 7) c[5] + "=" + c[6] else null
+        }
+        return parts.joinToString("; ").ifBlank { null }
+    }
+
+    private const val DESKTOP_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+
+    /** Last resort for Facebook: read the direct video address straight out of the page the signed-in user sees. */
+    private fun fbScrape(url: String): MediaInfo? {
+        return try {
+            val page = fbNormalize(url)
+            val conn = (URL(page).openConnection() as HttpURLConnection).apply {
+                setRequestProperty("User-Agent", DESKTOP_UA)
+                setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+                cookieHeader(Site.FACEBOOK)?.let { setRequestProperty("Cookie", it) }
+                connectTimeout = 10_000; readTimeout = 12_000
+                instanceFollowRedirects = true
+            }
+            val html = conn.inputStream.use { readCapped(it, 3_000_000) }
+            fun grab(key: String): String? {
+                val m = Regex("\"$key\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(html) ?: return null
+                return try { JSONObject("{\"u\":\"" + m.groupValues[1] + "\"}").getString("u") } catch (_: Throwable) { null }
+            }
+            val direct = grab("browser_native_hd_url") ?: grab("playable_url_quality_hd")
+                ?: grab("browser_native_sd_url") ?: grab("playable_url")
+                ?: metaContent(html, "og:video:secure_url") ?: metaContent(html, "og:video")
+                ?: return null
+            if (!direct.startsWith("http")) return null
+            val title = metaContent(html, "og:title")?.let { unescapeHtml(it) } ?: "Facebook"
+            MediaInfo(
+                pageUrl = page, title = title, thumbnail = metaContent(html, "og:image"), uploader = null,
+                duration = 0, heights = emptyList(), hasVideo = true, hasAudio = true, imageUrl = null,
+                stream = StreamSource(direct), directUrl = direct
+            )
+        } catch (_: Throwable) { null }
+    }
+
+    private fun unescapeHtml(s: String): String =
+        try { android.text.Html.fromHtml(s, android.text.Html.FROM_HTML_MODE_LEGACY).toString() } catch (_: Throwable) { s }
+
+    /** Video height that matches the screen (and what the connection can carry), so the player never wastes data on pixels it cannot show. */
+    fun targetHeight(): Int {
+        val ctx = appCtx ?: return 480
+        val dm = ctx.resources.displayMetrics
+        val playerH = minOf(dm.widthPixels, dm.heightPixels) * 9 / 16
+        val byScreen = intArrayOf(240, 360, 480, 720, 1080).firstOrNull { it >= playerH } ?: 1080
+        val kbps = try {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            cm.getNetworkCapabilities(cm.activeNetwork)?.linkDownstreamBandwidthKbps ?: 0
+        } catch (_: Throwable) { 0 }
+        val cap = when {
+            kbps <= 0 -> 720
+            kbps < 2_500 -> 240
+            kbps < 5_000 -> 360
+            kbps < 10_000 -> 480
+            else -> 720
+        }
+        return minOf(byScreen, cap).coerceAtLeast(240)
+    }
+
+    /** Playback failed with this link: forget it and start the next analysis with another YouTube client. */
+    fun invalidate(url: String) {
+        synchronized(infoCache) { infoCache.remove(url) }
+        clearInfo(url)
+    }
+
+    fun rotateClient() {
+        val next = (preferredClient.coerceAtLeast(0) + 1) % ytClients.size
+        preferredClient = next
+    }
+
     private fun infoFileFor(url: String): File {
         val d = File(appCtx!!.cacheDir, "info").apply { mkdirs() }
         val h = MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
@@ -222,8 +372,28 @@ object Engine {
      * Instant (<1s) title + thumbnail + usual qualities for a YouTube link, via the public oEmbed endpoint,
      * so the options appear at once while the full yt-dlp analysis refines them in the background.
      */
+    private fun quickPage(url: String): MediaInfo? {
+        return try {
+            val page = fbNormalize(url)
+            val conn = (URL(page).openConnection() as HttpURLConnection).apply {
+                setRequestProperty("User-Agent", DESKTOP_UA)
+                connectTimeout = 5_000; readTimeout = 5_000
+                instanceFollowRedirects = true
+            }
+            val html = conn.inputStream.use { readCapped(it, 400_000) }
+            val video = metaContent(html, "og:video") != null || metaContent(html, "og:video:url") != null ||
+                metaContent(html, "og:type")?.contains("video", ignoreCase = true) == true
+            if (!video) return null
+            val title = metaContent(html, "og:title")?.let { unescapeHtml(it) }?.takeIf { it.isNotBlank() } ?: return null
+            MediaInfo(
+                pageUrl = page, title = title, thumbnail = metaContent(html, "og:image"), uploader = null,
+                duration = 0, heights = emptyList(), hasVideo = true, hasAudio = true, imageUrl = null
+            )
+        } catch (_: Throwable) { null }
+    }
+
     suspend fun quickInfo(url: String): MediaInfo? = withContext(Dispatchers.IO) {
-        if (!isYoutube(url)) return@withContext null
+        if (!isYoutube(url)) return@withContext quickPage(url)
         val id = ytId.find(url)?.groupValues?.get(1) ?: return@withContext null
         try {
             val api = "https://www.youtube.com/oembed?format=json&url=" +
@@ -252,49 +422,65 @@ object Engine {
         synchronized(infoCache) { infoCache[url] }?.let { (t, mi) ->
             if (System.currentTimeMillis() - t < 600_000L) return@withContext mi
         }
+        // a saved analysis of this link (made minutes ago) answers instantly
+        freshInfoFile(url)?.let { f ->
+            try {
+                val mi = parseInfo(url, f.readText(), false)
+                synchronized(infoCache) { infoCache[url] = System.currentTimeMillis() to mi }
+                return@withContext mi
+            } catch (_: Throwable) {}
+        }
         await()
         busy.incrementAndGet()
         try {
-            val clients: List<String?> = if (isYoutube(url)) orderedClients() else listOf(null)
+            val t0 = System.currentTimeMillis()
             var lastError: Throwable? = null
-            for ((i, client) in clients.withIndex()) {
+            for ((i, a) in attemptsFor(url).withIndex()) {
+                val left = 50_000L - (System.currentTimeMillis() - t0)
+                if (left < 4_000L) break
                 try {
-                    val req = YoutubeDLRequest(url)
+                    val req = YoutubeDLRequest(a.url)
                     req.addOption("--dump-json")
                     req.addOption("--no-playlist")
                     req.addOption("--no-warnings")
-                    req.addOption("--socket-timeout", "10")
-                    req.addOption("--retries", "2")
+                    req.addOption("--socket-timeout", "8")
+                    req.addOption("--retries", "1")
                     req.addOption("--extractor-retries", "1")
-                    if (client != null) req.addOption("--extractor-args", "youtube:player_client=$client;skip=translated_subs")
-                    applyAuth(req, url)
-                    val raw = runYtdl(req, "an", if (i == 0) 45_000L else 30_000L)
-                    val result = parseInfo(url, raw)
-                    markClientOk(client)
-                    synchronized(infoCache) { infoCache[url] = System.currentTimeMillis() to result }
+                    if (a.client != null) req.addOption("--extractor-args", "youtube:player_client=${a.client};skip=dash,translated_subs")
+                    applyAuthWith(req, a.url, a.auth, false)
+                    val raw = runYtdl(req, "an", minOf(if (i == 0) 30_000L else 22_000L, left))
+                    val result = parseInfo(a.url, raw)
+                    if (a.client != null) markClientOk(a.client)
+                    if (isFacebook(a.url)) markFbOk(a.auth)
+                    synchronized(infoCache) {
+                        val now = System.currentTimeMillis()
+                        infoCache[url] = now to result
+                        infoCache[a.url] = now to result
+                    }
                     return@withContext result
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     lastError = e
-                    // another YouTube client may still work; other sites have just one attempt
                 }
             }
-            // yt-dlp found no video (photo posts, direct image links...) -> try the page's image.
-            // The real yt-dlp error is kept, so a failure in the fallback never hides it.
-            val img = if (isYoutube(url)) null else try { fallbackImage(url) } catch (_: Throwable) { null }
-            img ?: throw (lastError ?: IllegalStateException("analysis failed"))
+            val fallback = when {
+                isYoutube(url) -> null
+                isFacebook(url) -> fbScrape(url) ?: try { fallbackImage(url) } catch (_: Throwable) { null }
+                else -> try { fallbackImage(url) } catch (_: Throwable) { null }
+            }
+            fallback ?: throw (lastError ?: IllegalStateException("analysis failed"))
         } finally {
             busy.decrementAndGet()
         }
     }
 
-    private fun parseInfo(url: String, raw: String): MediaInfo {
+    private fun parseInfo(url: String, raw: String, save: Boolean = true): MediaInfo {
         val brace = raw.indexOf('{')
         if (brace < 0) throw IllegalStateException("empty response")
         val json = raw.substring(brace).trim()
         val jo = JSONObject(json)
-        saveInfoJson(url, json)
+        if (save) saveInfoJson(url, json)
         val fa = jo.optJSONArray("formats")
         var hasV = false; var hasA = false
         val hs = HashSet<Int>()
@@ -314,8 +500,57 @@ object Engine {
             heights = hs.sortedDescending().take(6),
             hasVideo = hasV,
             hasAudio = hasA || hasV,
-            imageUrl = if (!hasV && !hasA) thumb else null
+            imageUrl = if (!hasV && !hasA) thumb else null,
+            stream = if (hasV) pickStream(jo, targetHeight()) else null
         )
+    }
+
+    private class Fmt(
+        val url: String, val h: Int, val v: Boolean, val a: Boolean, val proto: String,
+        val ext: String, val vc: String, val manifest: String?, val tbr: Double
+    )
+
+    /** Chooses what the in-page player streams: muxed mp4 at the screen height, else HLS (adaptive), else video+audio merged. */
+    private fun pickStream(jo: JSONObject, target: Int): StreamSource? {
+        val fa = jo.optJSONArray("formats")
+        if (fa == null) {
+            val u = jo.optString("url", "").takeIf { it.isNotBlank() && it != "null" } ?: return null
+            return StreamSource(u)
+        }
+        val all = ArrayList<Fmt>()
+        for (i in 0 until fa.length()) {
+            val f = fa.optJSONObject(i) ?: continue
+            val url = f.optString("url", "")
+            if (url.isBlank() || url == "null") continue
+            val vc = f.optString("vcodec", "none"); val ac = f.optString("acodec", "none")
+            val v = vc.isNotEmpty() && vc != "none" && vc != "null"
+            val a = ac.isNotEmpty() && ac != "none" && ac != "null"
+            if (!v && !a) continue
+            all.add(
+                Fmt(
+                    url, f.optInt("height", 0), v, a, f.optString("protocol", ""), f.optString("ext", ""), vc,
+                    f.optString("manifest_url", "").takeIf { it.isNotBlank() && it != "null" },
+                    f.optDouble("tbr", 0.0).let { if (it.isNaN()) 0.0 else it }
+                )
+            )
+        }
+        fun plain(f: Fmt) = f.proto == "https" || f.proto == "http"
+        val prog = all.filter { it.v && it.a && plain(it) }
+        val cmp = compareBy<Fmt>({ it.h }, { if (it.ext == "mp4") 1 else 0 }, { it.tbr })
+        val under = prog.filter { it.h in 1..target }.maxWithOrNull(cmp)
+        val any = under ?: prog.filter { it.h > target }.minByOrNull { it.h } ?: prog.firstOrNull()
+        if (under != null && under.h >= target) return StreamSource(under.url)
+
+        val hls = all.firstOrNull { it.proto.startsWith("m3u8") && it.v && it.a }?.let { it.manifest ?: it.url }
+        if (hls != null) return StreamSource(hls, null, true)
+
+        val vo = all.filter { it.v && !it.a && plain(it) && it.h in 1..target }
+            .maxWithOrNull(compareBy<Fmt>({ it.h }, { if (it.vc.startsWith("avc1")) 1 else 0 }, { it.tbr }))
+        val audios = all.filter { it.a && !it.v && plain(it) }
+        val ao = audios.filter { it.tbr <= 200.0 }.ifEmpty { audios }
+            .maxWithOrNull(compareBy<Fmt>({ if (it.ext == "m4a") 1 else 0 }, { it.tbr }))
+        if (vo != null && ao != null && vo.h > (any?.h ?: 0)) return StreamSource(vo.url, ao.url)
+        return any?.let { StreamSource(it.url) }
     }
 
     private fun fallbackImage(url: String): MediaInfo? {
@@ -409,7 +644,11 @@ object Engine {
     private fun buildRequest(
         info: MediaInfo, kind: Kind, height: Int?, all: Boolean, tmpDir: File, ytClient: String?, infoFile: File? = null
     ): YoutubeDLRequest {
-        val req = if (infoFile != null) YoutubeDLRequest(emptyList<String>()) else YoutubeDLRequest(info.pageUrl)
+        val req = when {
+            infoFile != null -> YoutubeDLRequest(emptyList<String>())
+            info.directUrl != null -> YoutubeDLRequest(info.directUrl)
+            else -> YoutubeDLRequest(info.pageUrl)
+        }
         if (infoFile != null) req.addOption("--load-info-json", infoFile.absolutePath)
         if (!all) req.addOption("--no-playlist")
         req.addOption("--no-mtime")
@@ -426,13 +665,13 @@ object Engine {
             req.addOption("--http-chunk-size", "10M")
             req.addOption("--throttled-rate", "100K")
         }
-        applyAuthBlocking(req, info.pageUrl)
+        if (info.directUrl == null) applyAuthWith(req, info.pageUrl, authFor(info.pageUrl), true)
         val name = if (all) "%(playlist_index)s - %(title).70s [%(id)s].%(ext)s" else "%(title).70s [%(id)s].%(ext)s"
         req.addOption("-o", File(tmpDir, name).absolutePath)
         if (kind == Kind.VIDEO) {
             val h = height?.let { "[height<=$it]" } ?: ""
             val progressiveFirst = Site.forUrl(info.pageUrl) == Site.INSTAGRAM
-            val sel = if (progressiveFirst) "b$h/bv*$h+ba/b" else "bv*$h[ext=mp4]+ba[ext=m4a]/bv*$h+ba/b$h/b"
+            val sel = if (info.directUrl != null) "b/best" else if (progressiveFirst) "b$h/bv*$h+ba/b" else "bv*$h[ext=mp4]+ba[ext=m4a]/bv*$h+ba/b$h/b"
             req.addOption("-f", sel)
             req.addOption("--merge-output-format", "mp4")
         } else {
@@ -443,43 +682,6 @@ object Engine {
             req.addOption("--embed-metadata")
         }
         return req
-    }
-
-    val streamAttempts: Int get() = ytClients.size
-
-    private val streamCache = object : LinkedHashMap<String, Pair<Long, String>>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, String>>?) = size > 30
-    }
-
-    /**
-     * Direct playable URL (progressive mp4 <=480p with audio, or HLS) for the in-app preview.
-     * The resolved link is cached, and the full info is saved so a download right after the preview skips extraction.
-     */
-    suspend fun streamUrl(url: String, attempt: Int): String = withContext(Dispatchers.IO) {
-        if (attempt == 0) synchronized(streamCache) { streamCache[url] }?.let { (t, u) ->
-            if (System.currentTimeMillis() - t < 20 * 60_000L) return@withContext u
-        }
-        await()
-        val client = if (isYoutube(url)) orderedClients()[attempt.coerceIn(0, ytClients.lastIndex)] else null
-        val req = YoutubeDLRequest(url)
-        req.addOption("--dump-single-json")
-        req.addOption("--no-playlist")
-        req.addOption("--no-warnings")
-        req.addOption("--socket-timeout", "10")
-        req.addOption("--extractor-retries", "1")
-        req.addOption("-f", "b[ext=mp4][height<=480]/b[height<=480]/b[ext=mp4]/b")
-        if (client != null) req.addOption("--extractor-args", "youtube:player_client=$client;skip=translated_subs")
-        busy.incrementAndGet()
-        val raw = try { runYtdl(req, "st", 40_000L) } finally { busy.decrementAndGet() }
-        val brace = raw.indexOf('{')
-        if (brace < 0) throw IllegalStateException("empty response")
-        val json = raw.substring(brace).trim()
-        val stream = JSONObject(json).optString("url", "").takeIf { it.isNotBlank() && it != "null" }
-            ?: throw IllegalStateException("no stream url")
-        saveInfoJson(url, json)
-        markClientOk(client)
-        synchronized(streamCache) { streamCache[url] = System.currentTimeMillis() to stream }
-        stream
     }
 
     private fun outputs(dir: File): List<File> = dir.listFiles().orEmpty().filter {

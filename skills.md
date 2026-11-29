@@ -141,3 +141,14 @@
 - شريط التنقل صار مسطحًا بعرض الشاشة (أيقونة + نص) بدل الحبة العائمة، والخطوط الافتراضية بدل Serif
 - النصوص العربية داخل LoginActivity لم تُنقل للموارد بعد، لذلك لا تتبدل مع اللغة الإنجليزية
 - لم يُجرَّب البناء
+
+## مهمة: مشغل مدمج بصفحة الأغنية + تنزيل فيسبوك + تسريع تحليل الرابط
+- المشغل: VideoPreviewDialog حُذف (الملف صار فيه سطر package فقط) وحل محله ui/InlinePlayer.kt داخل InfoCard. الضغط على صورة الأغنية أو صفها يفتح صفحة الأغنية (openOptions) والمشغل يعمل فيها مباشرة مع خيارات الجودة وMP3 تحتها
+- تحليل واحد فقط لكل رابط: Engine.analyze يعيد MediaInfo فيه stream (StreamSource) يُستخرج من نفس JSON، فلا يوجد استخراج ثانٍ للمعاينة. Engine.streamUrl وstreamAttempts حُذفا
+- الجودة التلقائية: Engine.targetHeight يحسب الارتفاع من أبعاد الشاشة وسرعة الشبكة (linkDownstreamBandwidthKbps). Engine.pickStream يختار mp4 مدموج بذلك الارتفاع، وإلا HLS متكيف، وإلا فيديو+صوت منفصلين بـ MergingMediaSource. ExoPlayer يقيّد الجودة بحجم الشاشة وtargetHeight
+- أخطاء التشغيل: MainViewModel.onPlayerError يبطل الكاش ويدوّر عميل يوتيوب ويعيد التحليل حتى مرتين، ثم يظهر زر إعادة المحاولة (playerFailed وplayerGen)
+- فيسبوك: السبب الأرجح لرسالة No video found هو إرسال user agent الجوال الخاص بجلسة تسجيل الدخول فتتغير صفحة فيسبوك عما يحلله yt-dlp. الآن تُجرَّب أوضاع: كوكيز بدون UA، ثم كوكيز مع UA، ثم بدون كوكيز، وعلى روابط مطبّعة (fbNormalize تحوّل m. وmbasic. إلى www وتحذف معاملات التتبع) ثم روابط watch/reel بالمعرّف. الوضع الناجح يُحفظ في fb_mode_ok. إن فشل كل شيء يقرأ fbScrape رابط الفيديو المباشر من صفحة فيسبوك بالكوكيز (browser_native_hd_url وغيره) وينزّله yt-dlp عبر MediaInfo.directUrl (EX_DIRECT في DownloadService)
+- تسريع التحليل: بلا --sleep-requests ولا Throttle أثناء التحليل، مهلة 30 ثانية للمحاولة الأولى و22 للبقية وسقف إجمالي 50 ثانية، socket-timeout 8، تخطي skip=dash في يوتيوب، قراءة ملف المعلومات المحفوظ (15 دقيقة) فورًا، وللمواقع غير يوتيوب بطاقة سريعة من وسوم og تظهر بالتوازي (Engine.quickPage) دون انتظار yt-dlp
+- أضيف إذن ACCESS_NETWORK_STATE
+- لم يُجرَّب البناء. أرجح مواضع خطأ ترجمة: setViewportSizeToPhysicalDisplaySize في media3 1.4.1، وLocalLifecycleOwner من lifecycle.compose، ومقارنات compareBy في Engine.pickStream
+- إن بقي خطأ فيسبوك أرسل رسالة الخطأ الجديدة من النافذة، وجرّب فتح الرابط الأصلي لمعرفة هل الفيديو خاص أو يتطلب عضوية
