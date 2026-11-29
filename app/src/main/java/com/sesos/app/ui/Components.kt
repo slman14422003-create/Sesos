@@ -1,5 +1,7 @@
 package com.sesos.app.ui
 
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.foundation.layout.aspectRatio
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -150,83 +152,156 @@ internal fun startTrackDownload(ctx: Context, t: com.sesos.app.Yt.Track) {
     )
 }
 
+/** 16:9 thumbnail with a duration badge (bottom corner) and an optional centred play button. */
 @Composable
-internal fun InfoCard(info: MediaInfo, vm: MainViewModel) {
-    val pill = RoundedCornerShape(Corners.pill)
-    SesosCard {
-        Column(Modifier.padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-            info.thumbnail?.let {
-                AsyncImage(
-                    model = it,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(Corners.md))
-                )
+internal fun VideoThumb(model: Any?, durationSec: Int, modifier: Modifier = Modifier, onPlay: (() -> Unit)? = null) {
+    Box(
+        modifier
+            .fillMaxWidth()
+            .aspectRatio(16f / 9f)
+            .clip(RoundedCornerShape(Corners.md))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+    ) {
+        if (model != null) AsyncImage(
+            model = model,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        if (onPlay != null) Box(
+            Modifier
+                .align(Alignment.Center)
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.55f))
+                .bounceClick(onPlay),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Filled.PlayArrow, contentDescription = stringResource(R.string.preview), tint = Color.White, modifier = Modifier.size(30.dp))
+        }
+        if (durationSec > 0) Text(
+            fmtDuration(durationSec),
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(Spacing.sm)
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color.Black.copy(alpha = 0.75f))
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+}
+
+/** One download choice: icon, title (e.g. "MP4 • 720p"), small note, download arrow on the end. */
+@Composable
+internal fun FormatRow(title: String, sub: String?, icon: Int, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(Corners.md),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth().bounceClick(onClick)
+    ) {
+        Row(
+            Modifier.padding(horizontal = Spacing.md, vertical = Spacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.md)
+        ) {
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(painterResource(icon), contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(20.dp))
             }
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
-                Text(info.title, style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                val sub = listOfNotNull(
-                    info.uploader,
-                    info.duration.takeIf { it > 0 }?.let { fmtDuration(it) }
-                ).joinToString(" • ")
-                if (sub.isNotBlank()) Text(
-                    sub,
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(painterResource(R.drawable.ic_download), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+        }
+    }
+}
+
+private fun qualityName(h: Int): String = when {
+    h >= 2160 -> "4K"
+    h >= 1440 -> "2K"
+    h >= 1080 -> "Full HD"
+    h >= 720 -> "HD"
+    else -> "SD"
+}
+
+/** The list of choices shared by the home options card and the share pop-up. */
+@Composable
+internal fun FormatList(
+    info: MediaInfo,
+    refining: Boolean,
+    downloadAll: Boolean,
+    onDownloadAll: (Boolean) -> Unit,
+    onVideo: (Int?) -> Unit,
+    onAudio: () -> Unit,
+    onImage: () -> Unit,
+    maxVideo: Int = 5
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+        if (info.hasVideo) {
+            if (info.heights.isEmpty()) {
+                FormatRow("MP4", stringResource(R.string.best_quality), R.drawable.ic_video) { onVideo(null) }
+            }
+            info.heights.take(maxVideo).forEach { h ->
+                FormatRow("MP4 • ${h}p", qualityName(h), R.drawable.ic_video) { onVideo(h) }
+            }
+        }
+        if (info.hasAudio) {
+            FormatRow("MP3", stringResource(R.string.download_audio), R.drawable.ic_music_note) { onAudio() }
+        }
+        if (info.imageUrl != null) {
+            FormatRow(stringResource(R.string.download_image), null, R.drawable.ic_image) { onImage() }
+        }
+        if (refining) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                Text(
+                    stringResource(R.string.refining_formats),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-
-            if (info.hasVideo) {
+        }
+        if (info.hasVideo || info.hasAudio) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(checked = downloadAll, onCheckedChange = onDownloadAll)
+                Spacer(Modifier.width(Spacing.md))
                 Text(
-                    stringResource(R.string.video),
-                    style = MaterialTheme.typography.labelMedium,
+                    stringResource(R.string.download_all),
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    if (info.heights.isEmpty()) {
-                        Button(onClick = { vm.download(Kind.VIDEO) }, shape = pill) {
-                            Text(stringResource(R.string.best_quality))
-                        }
-                    }
-                    info.heights.take(4).forEach { h ->
-                        Surface(
-                            shape = pill,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.bounceClick { vm.download(Kind.VIDEO, h) }
-                        ) {
-                            Text(
-                                "${h}p",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.md)
-                            )
-                        }
-                    }
-                }
             }
-            if (info.hasAudio) {
-                OutlinedButton(
-                    onClick = { vm.download(Kind.AUDIO) },
-                    shape = pill,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) { Text(stringResource(R.string.download_audio)) }
+        }
+    }
+}
+
+@Composable
+internal fun InfoCard(info: MediaInfo, vm: MainViewModel) {
+    SesosCard {
+        Column(Modifier.padding(Spacing.md), verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+            VideoThumb(info.thumbnail, info.duration)
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
+                Text(info.title, style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                if (!info.uploader.isNullOrBlank()) Text(
+                    info.uploader,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-            if (info.imageUrl != null) {
-                Button(onClick = { vm.download(Kind.IMAGE) }, shape = pill) {
-                    Text(stringResource(R.string.download_image))
-                }
-            }
-            if (info.hasVideo || info.hasAudio) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Switch(checked = vm.downloadAll, onCheckedChange = { vm.downloadAll = it })
-                    Spacer(Modifier.width(Spacing.md))
-                    Text(
-                        stringResource(R.string.download_all),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+            FormatList(
+                info = info,
+                refining = vm.refining,
+                downloadAll = vm.downloadAll,
+                onDownloadAll = { vm.downloadAll = it },
+                onVideo = { h -> vm.download(Kind.VIDEO, h) },
+                onAudio = { vm.download(Kind.AUDIO) },
+                onImage = { vm.download(Kind.IMAGE) }
+            )
         }
     }
 }

@@ -1,5 +1,8 @@
 package com.sesos.app.ui
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Column
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -109,7 +112,7 @@ fun AppShell(vm: MainViewModel, search: SearchViewModel) {
                     scaleY = 0.97f + 0.03f * p
                 }
             ) {
-                CompositionLocalProvider(LocalBarInset provides navBottom + 100.dp) {
+                CompositionLocalProvider(LocalBarInset provides navBottom + 76.dp) {
                     Box(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
                         AnimatedContent(
                             targetState = tab,
@@ -137,7 +140,7 @@ fun AppShell(vm: MainViewModel, search: SearchViewModel) {
 
                 SnackbarHost(
                     snack,
-                    Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 92.dp)
+                    Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 72.dp)
                 )
 
                 AnimatedVisibility(
@@ -150,7 +153,7 @@ fun AppShell(vm: MainViewModel, search: SearchViewModel) {
                         selected = tab,
                         busy = downloads.any { it.status == Status.RUNNING },
                         onSelect = { tab = it },
-                        modifier = Modifier.navigationBarsPadding().padding(bottom = 14.dp)
+                        modifier = Modifier
                     )
                 }
             }
@@ -172,20 +175,22 @@ fun FloatingNavBar(
     onSelect: (NavTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // flat full-width bar (icon + label), like Snaptube
     Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(Corners.pill),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shadowElevation = 14.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        modifier = modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shadowElevation = 8.dp
     ) {
-        Row(
-            Modifier.padding(6.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            NavTab.entries.forEach { t ->
-                NavItem(t, t == selected, badge = busy && t == NavTab.LIBRARY) { onSelect(t) }
+        Column(Modifier.navigationBarsPadding()) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceAround,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                NavTab.entries.forEach { t ->
+                    NavItem(t, t == selected, badge = busy && t == NavTab.LIBRARY) { onSelect(t) }
+                }
             }
         }
     }
@@ -204,19 +209,16 @@ private fun NavItem(tab: NavTab, selected: Boolean, badge: Boolean, onClick: () 
         if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent, label = "navBg"
     )
     val fg by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         label = "navFg"
     )
-    Row(
-        Modifier
-            .bounceClick(onClick)
-            .clip(CircleShape)
-            .background(bg)
-            .animateContentSize()
-            .padding(horizontal = 18.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
+    Column(
+        Modifier.bounceClick(onClick).padding(horizontal = 20.dp, vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box {
+        Box(
+            Modifier.clip(RoundedCornerShape(16.dp)).background(bg).padding(horizontal = 20.dp, vertical = 4.dp)
+        ) {
             Icon(
                 painter = tabIcon(tab),
                 contentDescription = stringResource(tab.label),
@@ -233,14 +235,6 @@ private fun NavItem(tab: NavTab, selected: Boolean, badge: Boolean, onClick: () 
                 )
             }
         }
-        if (selected) {
-            Spacer(Modifier.width(8.dp))
-            Text(
-                stringResource(tab.label),
-                style = MaterialTheme.typography.labelLarge,
-                color = fg,
-                maxLines = 1
-            )
-        }
+        Text(stringResource(tab.label), style = MaterialTheme.typography.labelMedium, color = fg, maxLines = 1)
     }
 }

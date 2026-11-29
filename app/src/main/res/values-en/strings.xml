@@ -109,4 +109,11 @@
     <string name="preview_failed">Couldn\'t play the preview</string>
     <string name="preview_download_video">Download video</string>
     <string name="preview_download_mp3">Download MP3</string>
+    <string name="language_section">Language</string>
+    <string name="language_note">Applied instantly across the whole app</string>
+    <string name="lang_system">System default</string>
+    <string name="lang_ar">العربية</string>
+    <string name="lang_en">English</string>
+    <string name="refining_formats">Updating available qualities…</string>
+    <string name="quick_sites">Quick sites</string>
 </resources>

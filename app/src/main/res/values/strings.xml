@@ -109,4 +109,11 @@
     <string name="preview_failed">تعذّر تشغيل المعاينة</string>
     <string name="preview_download_video">تنزيل فيديو</string>
     <string name="preview_download_mp3">تنزيل MP3</string>
+    <string name="language_section">اللغة</string>
+    <string name="language_note">تُطبَّق فورًا على كل التطبيق</string>
+    <string name="lang_system">لغة الجهاز</string>
+    <string name="lang_ar">العربية</string>
+    <string name="lang_en">English</string>
+    <string name="refining_formats">جارٍ تحديث الجودات المتاحة…</string>
+    <string name="quick_sites">مواقع سريعة</string>
 </resources>

@@ -46,6 +46,10 @@ internal fun looksLikeMedia(url: String): Boolean {
 }
 
 class LoginActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(LocaleHelper.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val site = Site.valueOf(intent.getStringExtra("site") ?: Site.INSTAGRAM.name)

@@ -1,5 +1,8 @@
 package com.sesos.app.ui
 
+import android.content.Intent
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
@@ -64,6 +67,7 @@ import com.sesos.app.MediaInfo
 import com.sesos.app.R
 import com.sesos.app.SearchTab
 import com.sesos.app.SearchViewModel
+import com.sesos.app.Status
 import com.sesos.app.Yt
 
 private data class Cat(val label: Int, val query: Int)
@@ -228,6 +232,7 @@ private fun SearchBar(
 }
 
 private fun LazyListScope.idleSection(s: SearchViewModel) {
+    item(key = "sites") { SiteShortcuts() }
     if (s.recents.isNotEmpty()) {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -434,42 +439,91 @@ private fun TabsRow(s: SearchViewModel) {
 
 @Composable
 private fun TrackRow(t: Yt.Track, modifier: Modifier, state: DownloadItem?, onOpen: () -> Unit, onPreview: () -> Unit, onDownload: () -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(Corners.lg),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier.fillMaxWidth()
-    ) {
+    // Snaptube-style video card: big 16:9 thumbnail (play + duration), title, channel, MP3 chip and download button
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+        VideoThumb(t.thumb, t.duration, onPlay = onPreview)
         Row(
-            Modifier.fillMaxWidth().bounceClick(onOpen).padding(Spacing.sm),
+            Modifier.fillMaxWidth().padding(horizontal = Spacing.xs),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.md)
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Thumb(t.thumb, 64.dp, R.drawable.ic_music_note)
-                Box(
-                    Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.55f))
-                        .bounceClick(onPreview),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = stringResource(R.string.preview), tint = Color.White, modifier = Modifier.size(22.dp))
-                }
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
+            Column(Modifier.weight(1f).bounceClick(onOpen), verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
                 Text(t.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val sub = listOfNotNull(t.channel, t.duration.takeIf { it > 0 }?.let { fmtDuration(it) }).joinToString(" • ")
-                if (sub.isNotBlank()) Text(
-                    sub,
+                if (!t.channel.isNullOrBlank()) Text(
+                    t.channel,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            DownloadAction(state, onDownload)
+            Mp3Chip(state, onDownload)
+            CircleButton(onClick = onOpen, size = 44.dp, background = MaterialTheme.colorScheme.primary) {
+                Icon(
+                    painterResource(R.drawable.ic_download),
+                    contentDescription = stringResource(R.string.video),
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Mp3Chip(state: DownloadItem?, onDownload: () -> Unit) {
+    val running = state?.status == Status.RUNNING
+    val done = state?.status == Status.DONE
+    Surface(
+        shape = RoundedCornerShape(Corners.pill),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        modifier = Modifier.bounceClick { if (!running && !done) onDownload() }
+    ) {
+        Row(
+            Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
+        ) {
+            when {
+                running && (state?.progress ?: 0f) > 0f ->
+                    CircularProgressIndicator(progress = { state?.progress ?: 0f }, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                running -> CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                done -> Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(16.dp))
+                else -> Icon(painterResource(R.drawable.ic_music_note), contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(16.dp))
+            }
+            Text("MP3", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
+        }
+    }
+}
+
+@Composable
+private fun SiteShortcuts() {
+    val ctx = LocalContext.current
+    val sites = listOf(
+        Triple(com.sesos.app.Site.YOUTUBE, "https://m.youtube.com/", Color(0xFFFF0033)),
+        Triple(com.sesos.app.Site.FACEBOOK, "https://m.facebook.com/", Color(0xFF1877F2)),
+        Triple(com.sesos.app.Site.INSTAGRAM, "https://www.instagram.com/", Color(0xFFE1306C))
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+        SectionTitle(stringResource(R.string.quick_sites))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            sites.forEachIndexed { i, (site, start, color) ->
+                Column(
+                    Modifier.staggerIn(i).bounceClick {
+                        ctx.startActivity(
+                            Intent(ctx, com.sesos.app.GeckoBrowserActivity::class.java)
+                                .putExtra("site", site.name).putExtra("url", start)
+                        )
+                    },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(Spacing.xs)
+                ) {
+                    Box(Modifier.size(60.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+                        Text(site.label.take(1), style = MaterialTheme.typography.titleLarge, color = Color.White)
+                    }
+                    Text(site.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
     }
 }

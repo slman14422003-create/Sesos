@@ -41,6 +41,8 @@ object Yt {
         req.addOption("--flat-playlist")
         req.addOption("--dump-single-json")
         req.addOption("--no-warnings")
+        req.addOption("--socket-timeout", "10")
+        req.addOption("--extractor-retries", "1")
         req.addOption("--playlist-end", end.toString())
         val resp = YoutubeDL.getInstance().execute(req, "yt-" + System.nanoTime()) { _, _, _ -> }
         val out = resp.out.trim()

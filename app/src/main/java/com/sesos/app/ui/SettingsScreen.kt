@@ -1,5 +1,10 @@
 package com.sesos.app.ui
 
+import com.sesos.app.LocaleHelper
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material.icons.filled.Check
+import android.content.ContextWrapper
+import android.app.Activity
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -65,6 +70,12 @@ fun SettingsScreen(vm: MainViewModel) {
             ).show()
         }
     }
+    var lang by remember { mutableStateOf(LocaleHelper.get(ctx)) }
+    val activity = remember(ctx) {
+        var c = ctx
+        while (c is ContextWrapper && c !is Activity) c = c.baseContext
+        c as? Activity
+    }
     val version = remember {
         try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "" } catch (_: Throwable) { "" }
     }
@@ -80,6 +91,14 @@ fun SettingsScreen(vm: MainViewModel) {
                 style = MaterialTheme.typography.displaySmall,
                 modifier = Modifier.padding(top = Spacing.sm)
             )
+        }
+
+        item {
+            LanguageCard(current = lang) { code ->
+                lang = code
+                LocaleHelper.set(ctx, code)
+                activity?.recreate()
+            }
         }
 
         item {
@@ -214,6 +233,35 @@ private fun AccountsCard(
                             colors = ButtonDefaults.buttonColors()
                         ) { Text(stringResource(R.string.login)) }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LanguageCard(current: String, onSelect: (String) -> Unit) {
+    SesosCard {
+        Column(Modifier.padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            Text(stringResource(R.string.language_section), style = MaterialTheme.typography.titleLarge)
+            Text(
+                stringResource(R.string.language_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            listOf("system" to R.string.lang_system, "ar" to R.string.lang_ar, "en" to R.string.lang_en).forEach { (code, label) ->
+                val sel = current == code
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(Corners.md))
+                        .background(if (sel) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        .bounceClick { onSelect(code) }
+                        .padding(Spacing.md),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(stringResource(label), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    if (sel) Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 }
             }
         }

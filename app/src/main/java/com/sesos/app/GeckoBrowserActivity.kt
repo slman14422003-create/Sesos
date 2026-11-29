@@ -122,24 +122,28 @@ object GeckoBridge {
 }
 
 class GeckoBrowserActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(LocaleHelper.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val site = Site.valueOf(intent.getStringExtra("site") ?: Site.INSTAGRAM.name)
         GeckoBridge.url.value = ""
-        setContent { GeckoScreen(site) { finish() } }
+        setContent { GeckoScreen(site, intent.getStringExtra("url")) { finish() } }
     }
 }
 
 @Composable
-private fun GeckoScreen(site: Site, onClose: () -> Unit) {
+private fun GeckoScreen(site: Site, startUrl: String?, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val runtime = remember { GeckoBridge.runtime(ctx) }
     LaunchedEffect(Unit) { GeckoBridge.ensureExtension(ctx) }
     val session = remember {
         GeckoSession().also {
             it.open(runtime)
-            it.loadUri(site.loginUrl)
+            it.loadUri(startUrl ?: site.loginUrl)
         }
     }
     DisposableEffect(session) { onDispose { session.close() } }

@@ -94,12 +94,12 @@ private val DarkColors = darkColorScheme(
     error = Color(0xFFF93A37)
 )
 
-private val Serif = FontFamily.Serif
+private val Serif = FontFamily.Default
 
 private val AppTypography = Typography(
-    displaySmall = TextStyle(fontFamily = Serif, fontSize = 34.sp, lineHeight = 42.sp, fontWeight = FontWeight.Normal),
+    displaySmall = TextStyle(fontFamily = Serif, fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold),
     headlineSmall = TextStyle(fontFamily = Serif, fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.Normal),
-    titleLarge = TextStyle(fontFamily = Serif, fontSize = 22.sp, lineHeight = 30.sp, fontWeight = FontWeight.Medium),
+    titleLarge = TextStyle(fontFamily = Serif, fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold),
     titleMedium = TextStyle(fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.Medium),
     bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 26.sp),
     bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 22.sp),

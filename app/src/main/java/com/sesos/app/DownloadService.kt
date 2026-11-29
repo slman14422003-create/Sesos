@@ -29,6 +29,10 @@ class DownloadService : Service() {
     // at most 3 yt-dlp processes at once: keeps the phone cool and the UI smooth
     private val gate = Semaphore(3)
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(LocaleHelper.wrap(newBase))
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

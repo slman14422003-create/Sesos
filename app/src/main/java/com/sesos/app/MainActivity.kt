@@ -18,6 +18,10 @@ class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
     private val search: SearchViewModel by viewModels()
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(LocaleHelper.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // system splash = same icon/background as the animated overlay; hand over with no extra fade
         installSplashScreen().setOnExitAnimationListener { it.remove() }

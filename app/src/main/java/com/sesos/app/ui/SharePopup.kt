@@ -200,7 +200,6 @@ private fun ErrorBlock(message: String, onClose: () -> Unit, onOpenApp: () -> Un
 
 @Composable
 private fun OptionsBlock(info: MediaInfo, vm: MainViewModel) {
-    val pill = RoundedCornerShape(Corners.pill)
     fun start(kind: Kind, h: Int? = null) {
         vm.popupStartedAt = System.currentTimeMillis()
         vm.download(kind, h)
@@ -208,68 +207,27 @@ private fun OptionsBlock(info: MediaInfo, vm: MainViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md), verticalAlignment = Alignment.CenterVertically) {
             info.thumbnail?.let {
-                AsyncImage(
-                    model = it,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(72.dp).clip(RoundedCornerShape(Corners.sm))
-                )
+                Box(Modifier.width(120.dp)) { VideoThumb(it, info.duration) }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
-                Text(info.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val sub = listOfNotNull(
+                Text(info.title, style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                if (!info.uploader.isNullOrBlank()) Text(
                     info.uploader,
-                    info.duration.takeIf { it > 0 }?.let { "%d:%02d".format(it / 60, it % 60) }
-                ).joinToString(" • ")
-                if (sub.isNotBlank()) Text(
-                    sub,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
-        if (info.hasVideo) {
-            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                if (info.heights.isEmpty()) {
-                    Button(onClick = { start(Kind.VIDEO) }, shape = pill) { Text(stringResource(R.string.best_quality)) }
-                }
-                info.heights.take(4).forEach { h ->
-                    Surface(
-                        shape = pill,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.bounceClick { start(Kind.VIDEO, h) }
-                    ) {
-                        Text(
-                            "${h}p",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.md)
-                        )
-                    }
-                }
-            }
-        }
-        if (info.hasAudio) {
-            OutlinedButton(
-                onClick = { start(Kind.AUDIO) },
-                shape = pill,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) { Text(stringResource(R.string.download_audio)) }
-        }
-        if (info.imageUrl != null) {
-            Button(onClick = { start(Kind.IMAGE) }, shape = pill) { Text(stringResource(R.string.download_image)) }
-        }
-        if (info.hasVideo || info.hasAudio) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Switch(checked = vm.downloadAll, onCheckedChange = { vm.downloadAll = it })
-                Spacer(Modifier.width(Spacing.md))
-                Text(
-                    stringResource(R.string.download_all),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
+        FormatList(
+            info = info,
+            refining = vm.refining,
+            downloadAll = vm.downloadAll,
+            onDownloadAll = { vm.downloadAll = it },
+            onVideo = { h -> start(Kind.VIDEO, h) },
+            onAudio = { start(Kind.AUDIO) },
+            onImage = { start(Kind.IMAGE) },
+            maxVideo = 3
+        )
     }
 }
 

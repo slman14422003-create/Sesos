@@ -10,6 +10,10 @@ class SesosApp : Application() {
     // one app-wide scope on its own background threads; never touches the main thread
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(LocaleHelper.wrap(newBase))
+    }
+
     override fun onCreate() {
         super.onCreate()
         CookieStore.init(this)
