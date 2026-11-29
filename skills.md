@@ -100,3 +100,18 @@
 ## إصلاح: فشل packageRelease (Password is not ASCII)
 - الترجمة نجحت؛ الفشل بالتوقيع لأن سر KEY_PASSWORD في GitHub فيه سطر جديد/رموز غير مرئية
 - build.gradle.kts يستخدم cleanSecret لتنظيف KEYSTORE_PASSWORD وKEY_ALIAS وKEY_PASSWORD (ASCII المطبوع فقط)
+
+## مهمة: تقليل حجم التطبيق
+- build.gradle.kts: splits.abi صار يضم arm64-v8a فقط (إزالة armeabi-v7a) لأن كل ABI يحمل نسخة كاملة من Gecko وPython وffmpeg
+- الأجهزة 32-بت لم تعد مدعومة. للرجوع: أعد armeabi-v7a إلى include
+- لم تُنفَّذ: R8 وshrinkResources (خطر على مكتبات yt-dlp وjackson بدون اختبار)، وإزالة ffmpeg (الدمج وMP3 يعتمدان عليه في Engine.kt)، وتحميل Gecko عند الطلب (يحتاج إعادة تصميم)
+- لم يُجرَّب البناء
+
+## مهمة: أداء وواجهة + workflow منفصل لـ armv7
+- build.gradle.kts: قائمة الـ ABI تأتي من -Pabis (الافتراضي arm64-v8a)
+- .github/workflows/build.yml يبني arm64 فقط، وbuild-armv7.yml يبني armeabi-v7a وحده ويرفع Sesos-apk-armv7
+- ETA: حقل eta في DownloadItem، Engine.download يأخذ onEta قبل onProgress، DownloadRow يعرض النسبة مع الوقت المتبقي (النص eta_left)
+- SearchSkeleton.kt: صفوف هيكلية نابضة بدل شريط التحميل في نتائج الأغاني والقوائم
+- Baseline Profile: dependency profileinstaller وملف baseline-prof.txt بقواعد wildcard لحزمة com.sesos.app
+- لم تُنفَّذ: تأخير FFmpeg.init (خطر تشغيل أمر قبل التهيئة)، وخيار تقليل الأنيميشن (Compose يحترم إعداد النظام أصلًا)، وحجم الصور (AsyncImage بحجم ثابت أصلًا)، وRTL (لا أيقونات اتجاهية مستعملة)
+- لم يُجرَّب البناء

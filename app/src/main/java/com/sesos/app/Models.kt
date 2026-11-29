@@ -20,6 +20,7 @@ data class DownloadItem(
     val title: String,
     val kind: Kind,
     val progress: Float = 0f,
+    val eta: Long = -1L,
     val status: Status = Status.RUNNING,
     val message: String? = null,
     val uri: String? = null,

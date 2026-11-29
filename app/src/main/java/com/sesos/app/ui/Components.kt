@@ -257,8 +257,9 @@ internal fun DownloadRow(d: DownloadItem, modifier: Modifier = Modifier) {
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth()
                         ) {
+                            val pct = (d.progress * 100).toInt()
                             Text(
-                                "${(d.progress * 100).toInt()}%",
+                                if (d.eta > 0) "$pct% · " + stringResource(R.string.eta_left, "%d:%02d".format(d.eta / 60, d.eta % 60)) else "$pct%",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

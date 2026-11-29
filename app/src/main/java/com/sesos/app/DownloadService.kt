@@ -57,10 +57,11 @@ class DownloadService : Service() {
         scope.launch {
             val tmp = File(cacheDir, "dl/$id")
             try {
+                var eta = -1L
                 val files = gate.withPermit {
                     if (DownloadCenter.canceled.contains(id)) throw IllegalStateException("canceled")
-                    Engine.download(id, info, kind, height, all, tmp) { p ->
-                        DownloadCenter.update(id) { it.copy(progress = p) }
+                    Engine.download(id, info, kind, height, all, tmp, onEta = { eta = it }) { p ->
+                        DownloadCenter.update(id) { it.copy(progress = p, eta = eta) }
                     }
                 }
                 var last: Pair<android.net.Uri, String>? = null

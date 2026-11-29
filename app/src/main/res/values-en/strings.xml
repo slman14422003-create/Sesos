@@ -62,6 +62,7 @@
     <string name="download_playlist_mp3">Download the whole playlist as MP3</string>
     <string name="tracks_count">%1$d tracks</string>
     <string name="playlist_loading">Loading the playlist…</string>
+    <string name="eta_left">%1$s left</string>
     <string name="searching">Searching…</string>
     <string name="back_to_results">Back to results</string>
     <string name="back">Back</string>

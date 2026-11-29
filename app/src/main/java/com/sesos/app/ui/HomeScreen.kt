@@ -332,7 +332,7 @@ private fun LazyListScope.searchSection(
     item(key = "tabs") { TabsRow(s) }
     when (s.tab) {
         SearchTab.SONGS -> {
-            if (s.songsLoading) item { Busy(stringResource(R.string.searching)) }
+            if (s.songsLoading) item(key = "skeleton") { SearchSkeleton() }
             s.songsError?.let { e -> item { ErrorText(stringResource(R.string.search_failed, e)) } }
             if (!s.songsLoading && s.songsError == null && s.songs.isEmpty()) item { EmptyText(stringResource(R.string.no_results)) }
             items(s.songs, key = { it.id }) { t ->
@@ -342,7 +342,7 @@ private fun LazyListScope.searchSection(
             }
         }
         SearchTab.PLAYLISTS -> {
-            if (s.listsLoading) item { Busy(stringResource(R.string.searching)) }
+            if (s.listsLoading) item(key = "skeleton") { SearchSkeleton() }
             s.listsError?.let { e -> item { ErrorText(stringResource(R.string.search_failed, e)) } }
             if (!s.listsLoading && s.listsError == null && s.lists.isEmpty()) item { EmptyText(stringResource(R.string.no_results)) }
             items(s.lists, key = { it.id }) { l -> PlaylistRow(l, Modifier.animateItem()) { s.openPlaylist(l) } }

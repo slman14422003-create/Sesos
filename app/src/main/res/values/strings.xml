@@ -62,6 +62,7 @@
     <string name="download_playlist_mp3">تحميل القائمة كلها MP3</string>
     <string name="tracks_count">%1$d مقطع</string>
     <string name="playlist_loading">جارٍ تحميل القائمة…</string>
+    <string name="eta_left">متبقي %1$s</string>
     <string name="searching">جارٍ البحث…</string>
     <string name="back_to_results">الرجوع إلى النتائج</string>
     <string name="back">رجوع</string>

@@ -237,6 +237,7 @@ object Engine {
     /** Downloads into tmpDir and returns the finished files. Retries with other YouTube clients. */
     suspend fun download(
         id: String, info: MediaInfo, kind: Kind, height: Int?, all: Boolean, tmpDir: File,
+        onEta: (Long) -> Unit = {},
         onProgress: (Float) -> Unit
     ): List<File> = withContext(Dispatchers.IO) {
         await()
@@ -247,8 +248,9 @@ object Engine {
 
         // forward progress only when it moves by >=1% so the UI isn't flooded with updates
         var lastSent = -1f
+        var lastEta = -1L
         val progress: (Float) -> Unit = { p ->
-            if (p >= 1f || p - lastSent >= 0.01f) { lastSent = p; onProgress(p) }
+            if (p >= 1f || p - lastSent >= 0.01f) { lastSent = p; onEta(lastEta); onProgress(p) }
         }
 
         val clients: List<String?> = if (isYoutube(info.pageUrl)) ytClients else listOf(null)
@@ -261,7 +263,8 @@ object Engine {
             Site.forUrl(info.pageUrl)?.let { if (CookieStore.hasSession(it)) Throttle.awaitSlot() }
             val req = buildRequest(info, kind, height, all, tmpDir, clients[attempt], infoFile)
             try {
-                YoutubeDL.getInstance().execute(req, id) { p, _, _ ->
+                YoutubeDL.getInstance().execute(req, id) { p, eta, _ ->
+                    lastEta = eta
                     if (p >= 0f) progress((p / 100f).coerceIn(0f, 1f))
                 }
                 lastError = null

@@ -5,6 +5,8 @@ plugins {
 }
 
 val ytdlAndroid = "0.18.1"
+// ABI list comes from -Pabis=...; the default is arm64 only, the armv7 workflow passes armeabi-v7a
+val abiList: List<String> = (findProperty("abis") as String?)?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: listOf("arm64-v8a")
 val ksFile: String? = System.getenv("KEYSTORE_FILE")
 // Secrets pasted into GitHub often carry a trailing newline or invisible characters -> keep printable ASCII only
 fun cleanSecret(name: String): String? =
@@ -63,7 +65,7 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a")
+            include(*abiList.toTypedArray())
             isUniversalApk = false
         }
     }
@@ -91,6 +93,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.core:core-splashscreen:1.0.1")
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
 
     // in-app video preview (progressive mp4 / HLS) before downloading
     implementation("androidx.media3:media3-exoplayer:1.4.1")
