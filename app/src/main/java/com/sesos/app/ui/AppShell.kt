@@ -49,6 +49,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -91,6 +93,23 @@ fun AppShell(vm: MainViewModel, search: SearchViewModel) {
     LaunchedEffect(vm.message) {
         vm.message?.let { snack.showSnackbar(it); vm.message = null }
     }
+    val keyReset by com.sesos.app.CookieStore.keyReset.collectAsStateWithLifecycle()
+    LaunchedEffect(keyReset) { if (keyReset) vm.onKeyReset() }
+    val canceledText = stringResource(R.string.download_canceled)
+    val undoText = stringResource(R.string.undo)
+    LaunchedEffect(Unit) {
+        DownloadCenter.undoEvents.collect { item ->
+            // Material's Short duration is longer than 3 s, so the snackbar is held open manually for exactly 3 s
+            val result = kotlinx.coroutines.withTimeoutOrNull(DownloadCenter.UNDO_MS) {
+                snack.showSnackbar(
+                    message = canceledText + ": " + item.title.take(40),
+                    actionLabel = undoText,
+                    duration = SnackbarDuration.Indefinite
+                )
+            }
+            if (result == SnackbarResult.ActionPerformed) DownloadCenter.undo(item.id)
+        }
+    }
     BackHandler(enabled = tab != NavTab.HOME) { tab = NavTab.HOME }
 
     var showSplash by rememberSaveable { mutableStateOf(true) }
@@ -131,7 +150,7 @@ fun AppShell(vm: MainViewModel, search: SearchViewModel) {
                         ) { t ->
                             when (t) {
                                 NavTab.HOME -> HomeScreen(vm, search)
-                                NavTab.LIBRARY -> LibraryScreen()
+                                NavTab.LIBRARY -> LibraryScreen(vm)
                                 NavTab.SETTINGS -> SettingsScreen(vm)
                             }
                         }

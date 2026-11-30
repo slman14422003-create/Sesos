@@ -60,6 +60,8 @@ import com.sesos.app.DownloadCenter
 import com.sesos.app.DownloadItem
 import com.sesos.app.DownloadService
 import com.sesos.app.Engine
+import com.sesos.app.ErrorReport
+import com.sesos.app.ErrorType
 import com.sesos.app.HomeMode
 import com.sesos.app.Kind
 import com.sesos.app.MainViewModel
@@ -96,6 +98,8 @@ fun HomeScreen(vm: MainViewModel, s: SearchViewModel) {
 
     val started = stringResource(R.string.download_started)
 
+    MobileDataDialog(vm)
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = Spacing.lg, end = Spacing.lg, top = Spacing.sm, bottom = inset),
@@ -112,6 +116,25 @@ fun HomeScreen(vm: MainViewModel, s: SearchViewModel) {
                 onClear = { s.clear() },
                 onGo = { focus.clearFocus(); s.submit(vm) }
             )
+        }
+
+        vm.clipSuggestion?.let { link ->
+            item(key = "clip") {
+                SesosCard {
+                    Column(Modifier.padding(Spacing.md)) {
+                        Text(stringResource(R.string.clip_title), style = MaterialTheme.typography.titleMedium)
+                        Text(link, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { vm.clipSuggestion = null }) { Text(stringResource(R.string.close)) }
+                            TextButton(onClick = {
+                                vm.clipSuggestion = null
+                                s.text = link
+                                s.submit(vm)
+                            }) { Text(stringResource(R.string.clip_download)) }
+                        }
+                    }
+                }
+            }
         }
 
         if (engine is Engine.State.Loading) item {
@@ -134,6 +157,7 @@ fun HomeScreen(vm: MainViewModel, s: SearchViewModel) {
         when (s.mode) {
             HomeMode.IDLE -> idleSection(s)
             HomeMode.LINK -> linkSection(vm, s)
+            HomeMode.PLAYLIST -> playlistPickerSection(s, vm)
             HomeMode.SEARCH -> searchSection(s, vm, downloads) { track ->
                 startTrackDownload(ctx, track)
                 vm.message = started
@@ -301,7 +325,15 @@ private fun LazyListScope.linkSection(vm: MainViewModel, s: SearchViewModel) {
         )
     }
     vm.error?.let { e ->
-        item { Text(e, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        item {
+            val ctx = LocalContext.current
+            Column {
+                Text(e, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = {
+                    ErrorReport.copy(ctx, ErrorReport.ANALYZE_KEY, ErrorType.UNKNOWN, e, vm.url)
+                }) { Text(stringResource(R.string.copy_report)) }
+            }
+        }
     }
     vm.info?.let { info -> item { InfoCard(info, vm) } }
 }

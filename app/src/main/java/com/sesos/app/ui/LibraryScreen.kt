@@ -1,6 +1,14 @@
 package com.sesos.app.ui
 
+import android.app.Activity
 import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import com.sesos.app.DeleteResult
+import com.sesos.app.MainViewModel
+import kotlinx.coroutines.launch
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -61,7 +69,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-fun LibraryScreen() {
+fun LibraryScreen(vm: MainViewModel) {
     val ctx = LocalContext.current
     val downloads by DownloadCenter.items.collectAsStateWithLifecycle()
     var files by remember { mutableStateOf<List<SavedFile>>(emptyList()) }
@@ -69,6 +77,48 @@ fun LibraryScreen() {
     var filter by rememberSaveable { mutableIntStateOf(0) }
     var toDelete by remember { mutableStateOf<SavedFile?>(null) }
     var tick by remember { mutableIntStateOf(0) }
+    var removed by remember { mutableStateOf(emptySet<Uri>()) }
+    var pending by remember { mutableStateOf<Pair<SavedFile, Boolean>?>(null) }
+    val scope = rememberCoroutineScope()
+    val deletedText = stringResource(R.string.file_deleted)
+    val failedText = stringResource(R.string.delete_failed)
+
+    fun finishDelete(f: SavedFile, ok: Boolean) {
+        if (ok) {
+            files = files.filterNot { it.uri == f.uri }
+            vm.message = deletedText
+            tick++
+        } else vm.message = failedText
+        removed = removed - f.uri
+    }
+    val approval = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+        val p = pending ?: return@rememberLauncherForActivityResult
+        pending = null
+        val (f, retry) = p
+        if (res.resultCode != Activity.RESULT_OK) finishDelete(f, false)
+        else if (!retry) finishDelete(f, true)
+        else scope.launch {
+            finishDelete(f, withContext(Dispatchers.IO) { Library.delete(ctx, f) } == DeleteResult.Deleted)
+        }
+    }
+    fun delete(f: SavedFile) {
+        removed = removed + f.uri
+        scope.launch {
+            when (val r = withContext(Dispatchers.IO) { Library.delete(ctx, f) }) {
+                DeleteResult.Deleted -> finishDelete(f, true)
+                DeleteResult.Failed -> finishDelete(f, false)
+                is DeleteResult.NeedsApproval -> {
+                    pending = f to r.retryAfter
+                    try {
+                        approval.launch(IntentSenderRequest.Builder(r.sender).build())
+                    } catch (_: Exception) {
+                        pending = null
+                        finishDelete(f, false)
+                    }
+                }
+            }
+        }
+    }
     val inset = LocalBarInset.current
 
     val doneCount = downloads.count { it.status == Status.DONE }
@@ -77,13 +127,18 @@ fun LibraryScreen() {
         loaded = true
     }
 
-    val active = downloads.filter { it.status != Status.DONE }
+    // finished items leave the compact panel on their own; the history stays in the database and in the file list below
+    val now = System.currentTimeMillis()
+    val active = downloads.filter {
+        !it.hidden && (it.status != Status.CANCELED || it.removing) &&
+            (it.status != Status.DONE || now - it.finishedAt < DownloadCenter.RECENT_DONE_MS)
+    }
     val shown = when (filter) {
         1 -> files.filter { it.kind == Kind.AUDIO }
         2 -> files.filter { it.kind == Kind.VIDEO }
         3 -> files.filter { it.kind == Kind.IMAGE }
         else -> files
-    }
+    }.filterNot { it.uri in removed }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -99,7 +154,15 @@ fun LibraryScreen() {
         }
 
         if (active.isNotEmpty()) {
-            item { SectionTitle(stringResource(R.string.lib_active)) }
+            item {
+                Column {
+                    SectionTitle(stringResource(R.string.lib_queue))
+                    Row {
+                        TextButton(onClick = { DownloadCenter.pauseAll() }) { Text(stringResource(R.string.pause_all)) }
+                        TextButton(onClick = { DownloadCenter.resumeAll() }) { Text(stringResource(R.string.resume_all)) }
+                    }
+                }
+            }
             items(active, key = { it.id }) { d -> DownloadRow(d, Modifier.animateItem()) }
         }
 
@@ -151,9 +214,8 @@ fun LibraryScreen() {
             text = { Text(stringResource(R.string.delete_msg, f.title)) },
             confirmButton = {
                 TextButton(onClick = {
-                    Library.delete(ctx, f)
                     toDelete = null
-                    tick++
+                    delete(f)
                 }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
@@ -202,7 +264,12 @@ private fun FileRow(f: SavedFile, modifier: Modifier, onOpen: () -> Unit, onShar
                     Kind.IMAGE -> stringResource(R.string.filter_images)
                 }
                 Text(
-                    type + " • " + Formatter.formatShortFileSize(ctx, f.size),
+                    listOfNotNull(
+                        type,
+                        Formatter.formatShortFileSize(ctx, f.size),
+                        f.durationMs.takeIf { it > 0 }?.let { fmtDuration((it / 1000).toInt()) },
+                        if (f.width > 0 && f.height > 0) "${f.width}×${f.height}" else null
+                    ).joinToString(" • "),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

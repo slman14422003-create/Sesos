@@ -112,32 +112,9 @@ fun SettingsScreen(vm: MainViewModel) {
             )
         }
 
-        item {
-            SesosCard {
-                Column(Modifier.padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                    Text(stringResource(R.string.engine_section), style = MaterialTheme.typography.titleLarge)
-                    val (text, isError) = when (val e = engine) {
-                        is Engine.State.Loading -> stringResource(R.string.engine_loading) to false
-                        is Engine.State.Ready -> stringResource(R.string.engine_ready) to false
-                        is Engine.State.Failed -> stringResource(R.string.engine_failed, e.msg) to true
-                    }
-                    Text(
-                        text,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Button(
-                        onClick = { vm.updateEngine() },
-                        shape = RoundedCornerShape(Corners.pill),
-                        colors = ButtonDefaults.buttonColors()
-                    ) {
-                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(Spacing.sm))
-                        Text(stringResource(R.string.engine_update))
-                    }
-                }
-            }
-        }
+        item { DownloadSettingsCard() }
+
+        item { EngineCard(vm) }
 
         item {
             SesosCard {

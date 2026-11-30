@@ -10,7 +10,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-enum class HomeMode { IDLE, LINK, SEARCH }
+enum class HomeMode { IDLE, LINK, SEARCH, PLAYLIST }
 enum class SearchTab { SONGS, PLAYLISTS }
 
 class SearchViewModel(app: Application) : AndroidViewModel(app) {
@@ -35,6 +35,13 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
     var tracksError by mutableStateOf<String?>(null)
 
     var preview by mutableStateOf<Yt.Track?>(null)
+
+    // a playlist opened from a pasted link, with the user's checkbox selection (entry urls, in list order)
+    var listData by mutableStateOf<Yt.PlaylistData?>(null)
+    var listDataLoading by mutableStateOf(false)
+    var listDataError by mutableStateOf<String?>(null)
+    var selected by mutableStateOf<Set<String>>(emptySet())
+    private var listDataSeq = 0
 
     var recents by mutableStateOf(loadRecents())
 
@@ -63,9 +70,13 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
     fun submit(vm: MainViewModel) {
         val t = text.trim()
         if (t.isEmpty()) return
-        if (UrlUtils.extract(t) != null) {
+        val link = UrlUtils.extract(t)
+        if (link != null && UrlUtils.isPlaylistUrl(link)) {
+            openLinkPlaylist(link)
+        } else if (link != null) {
             searched = ""
             playlist = null
+            listData = null
             mode = HomeMode.LINK
             vm.url = t
             vm.analyze()
@@ -129,6 +140,57 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun openLinkPlaylist(link: String) {
+        searched = ""
+        playlist = null
+        mode = HomeMode.PLAYLIST
+        listData = null
+        listDataError = null
+        listDataLoading = true
+        selected = emptySet()
+        val my = ++listDataSeq
+        viewModelScope.launch {
+            try {
+                val r = Yt.playlistFromUrl(link)
+                if (my == listDataSeq) {
+                    listData = r
+                    selected = r.entries.map { it.url }.toSet()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                if (my == listDataSeq) listDataError = err(t)
+            } finally {
+                if (my == listDataSeq) listDataLoading = false
+            }
+        }
+    }
+
+    fun toggle(url: String) { selected = if (url in selected) selected - url else selected + url }
+    fun selectAll() { selected = listData?.entries?.map { it.url }?.toSet() ?: emptySet() }
+    fun deselectAll() { selected = emptySet() }
+
+    /** Queues every ticked entry as its own item; the scheduler then runs them within the concurrency limit and duplicates are skipped. */
+    fun downloadSelected(ctx: Context, vm: MainViewModel, kind: Kind, height: Int?, done: (added: Int, skipped: Int) -> Unit) {
+        val data = listData ?: return
+        val picked = data.entries.filter { it.url in selected }
+        if (picked.isEmpty()) return
+        vm.guardMobile(picked.size, 0L, false) { policy ->
+            var added = 0
+            var skipped = 0
+            for (e in picked) {
+                if (DownloadCenter.isDuplicate(e.url, kind, height, false)) { skipped++; continue }
+                val info = MediaInfo(
+                    pageUrl = e.url, title = e.title, thumbnail = e.thumb, uploader = e.channel, duration = e.duration,
+                    heights = emptyList(), hasVideo = kind == Kind.VIDEO, hasAudio = true, imageUrl = null
+                )
+                DownloadService.start(ctx, info, kind, height, false, 0L, false, policy)
+                added++
+            }
+            done(added, skipped)
+        }
+    }
+
     fun openPlaylist(p: Yt.Playlist) {
         playlist = p
         tracks = emptyList()
@@ -160,6 +222,10 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
         text = ""
         mode = HomeMode.IDLE
         playlist = null
+        listData = null
+        listDataSeq++
+        listDataLoading = false
+        selected = emptySet()
     }
 
     /** Returns true when the back press was consumed. */

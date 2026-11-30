@@ -9,5 +9,10 @@
     }
   }
   report();
-  setInterval(report, 800);
+  setInterval(report, 400);
+  window.addEventListener("popstate", report);
+  window.addEventListener("hashchange", report);
+  document.addEventListener("visibilitychange", report);
+  window.addEventListener("pageshow", report);
+  window.addEventListener("focus", report);
 })();

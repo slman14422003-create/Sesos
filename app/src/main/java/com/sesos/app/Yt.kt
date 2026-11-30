@@ -44,7 +44,8 @@ object Yt {
         req.addOption("--socket-timeout", "10")
         req.addOption("--extractor-retries", "1")
         req.addOption("--playlist-end", end.toString())
-        val resp = YoutubeDL.getInstance().execute(req, "yt-" + System.nanoTime()) { _, _, _ -> }
+        // counted as active so the yt-dlp updater never swaps files under a running search
+        val resp = Engine.tracked { YoutubeDL.getInstance().execute(req, "yt-" + System.nanoTime()) { _, _, _ -> } }
         val out = resp.out.trim()
         val start = out.indexOf('{')
         if (start < 0) throw IllegalStateException("empty response")
@@ -95,4 +96,50 @@ object Yt {
     }
 
     suspend fun playlistTracks(p: Playlist): List<Track> = tracks(flat(p.url, 200))
+
+    /** One item of a playlist opened from a pasted link, with everything the selection list shows. */
+    data class Entry(val url: String, val title: String, val duration: Int, val thumb: String?, val channel: String?)
+
+    data class PlaylistData(val title: String, val entries: List<Entry>)
+
+    private val ytId = Regex("^[A-Za-z0-9_-]{11}$")
+
+    /** Entries of any playlist yt-dlp understands, listed without opening each video (fast). */
+    suspend fun playlistFromUrl(url: String, max: Int = 200): PlaylistData = withContext(searchPool) {
+        Engine.ready()
+        val req = YoutubeDLRequest(url)
+        req.addOption("--flat-playlist")
+        req.addOption("--dump-single-json")
+        req.addOption("--no-warnings")
+        req.addOption("--socket-timeout", "10")
+        req.addOption("--extractor-retries", "1")
+        req.addOption("--playlist-end", max.toString())
+        val resp = Engine.tracked { YoutubeDL.getInstance().execute(req, "pl-" + System.nanoTime()) { _, _, _ -> } }
+        val out = resp.out.trim()
+        val start = out.indexOf('{')
+        if (start < 0) throw IllegalStateException("empty response")
+        val root = JSONObject(out.substring(start))
+        val arr = root.optJSONArray("entries") ?: JSONArray()
+        val youtube = url.contains("youtube.com", ignoreCase = true)
+        val list = ArrayList<Entry>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.str("id")
+            val link = o.str("url")?.takeIf { it.startsWith("http") } ?: o.str("webpage_url")
+                ?: if (youtube && id != null && ytId.matches(id)) "https://www.youtube.com/watch?v=$id" else null
+            if (link == null || !UrlUtils.isSafe(link)) continue
+            val title = o.str("title") ?: continue
+            if (title.startsWith("[Private") || title.startsWith("[Deleted")) continue
+            var thumb = o.str("thumbnail")
+            if (thumb == null) {
+                val ts = o.optJSONArray("thumbnails")
+                if (ts != null) for (k in 0 until ts.length()) thumb = ts.optJSONObject(k)?.str("url") ?: thumb
+            }
+            if (thumb == null && id != null && ytId.matches(id)) thumb = "https://i.ytimg.com/vi/$id/mqdefault.jpg"
+            if (thumb != null && thumb.startsWith("//")) thumb = "https:$thumb"
+            val d = o.optDouble("duration", 0.0).let { if (it.isNaN()) 0 else it.toInt() }
+            list.add(Entry(link, title, d, thumb, o.str("channel") ?: o.str("uploader")))
+        }
+        PlaylistData(root.str("title") ?: "Playlist", list.distinctBy { it.url })
+    }
 }

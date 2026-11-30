@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 
 object Engine {
     sealed interface State {
@@ -69,15 +70,16 @@ object Engine {
         try {
             YoutubeDL.getInstance().init(app)
             FFmpeg.getInstance().init(app)
+            YtDlpUpdater.refreshVersions(app)
             state.value = State.Ready
         } catch (t: Throwable) {
-            android.util.Log.e("Sesos", "engine init failed", t)
+            DLog.e("engine init failed", t)
             val root = generateSequence(t) { it.cause }.last()
-            state.value = State.Failed(
+            val detail =
                 t.javaClass.name + ": " + (t.message ?: "") +
                     (if (root !== t) " | cause: " + root.javaClass.name + ": " + (root.message ?: "") else "") +
                     " | " + (t.stackTrace.firstOrNull()?.toString() ?: "")
-            )
+            state.value = State.Failed(LogRedactor.sanitize(detail, 600))
         }
     }
 
@@ -90,36 +92,69 @@ object Engine {
 
     suspend fun ready() = await()
 
-    /** Update the bundled yt-dlp (sites change often, so this matters). Nightly = fastest fixes. */
-    suspend fun updateYtDlp(ctx: Context): String = withContext(Dispatchers.IO) {
+    // yt-dlp processes running right now (analysis, flat listing, downloads); the updater never swaps files while one runs
+    private val ytActive = AtomicInteger(0)
+
+    fun ytBusy(): Boolean = ytActive.get() > 0
+
+    internal suspend fun <T> tracked(block: suspend () -> T): T {
+        ytActive.incrementAndGet()
+        try { return block() } finally { ytActive.decrementAndGet() }
+    }
+
+    private suspend fun versionViaProcess(): String {
+        val req = YoutubeDLRequest(emptyList<String>())
+        req.addOption("--version")
+        return runYtdl(req, "ver", 30_000L).trim()
+    }
+
+    /** Runs [block] with exclusive use of the yt-dlp files: refuses (BUSY) when any extraction or download process is active. */
+    private suspend fun exclusive(block: suspend () -> YtDlpUpdater.Result): YtDlpUpdater.Result = withContext(Dispatchers.IO) {
         val s = state.first { it !is State.Loading }
         if (s is State.Failed) throw IllegalStateException(s.msg)
-        updateLock.withLock {
+        val r = updateLock.withLock {
             updating.value = true
+            YtDlpUpdater.running.value = true
             try {
-                val status = YoutubeDL.getInstance().updateYoutubeDL(ctx, YoutubeDL.UpdateChannel.STABLE)
-                ctx.getSharedPreferences("sesos_prefs", Context.MODE_PRIVATE)
-                    .edit().putLong("ytdlp_updated_at", System.currentTimeMillis()).apply()
-                status?.name ?: "UNKNOWN"
+                if (ytActive.get() > 0 || busy.get() > 0) YtDlpUpdater.Result(YtDlpUpdater.Outcome.BUSY) else block()
             } finally {
                 updating.value = false
+                YtDlpUpdater.running.value = false
             }
         }
+        YtDlpUpdater.setLast(r)
+        r
+    }
+
+    /** Safe yt-dlp update: checksum + package verification, previous version kept, rolled back when the new one does not start. */
+    suspend fun updateYtDlp(ctx: Context): YtDlpUpdater.Result = exclusive {
+        YtDlpUpdater.update(ctx) { versionViaProcess() }
+    }.also {
+        if (it.outcome == YtDlpUpdater.Outcome.UPDATED || it.outcome == YtDlpUpdater.Outcome.UP_TO_DATE) {
+            ctx.getSharedPreferences("sesos_prefs", Context.MODE_PRIVATE)
+                .edit().putLong("ytdlp_updated_at", System.currentTimeMillis()).apply()
+        }
+    }
+
+    suspend fun rollbackYtDlp(ctx: Context): YtDlpUpdater.Result = exclusive {
+        YtDlpUpdater.rollback(ctx) { versionViaProcess() }
     }
 
     /** Silent background refresh, at most once every 12 hours. Never throws. */
     suspend fun autoUpdate(ctx: Context) {
         try {
+            if (!AppSettings.autoUpdateYtDlp.value) return
             val last = ctx.getSharedPreferences("sesos_prefs", Context.MODE_PRIVATE).getLong("ytdlp_updated_at", 0L)
             if (System.currentTimeMillis() - last < 12L * 3600_000L) return
             // never compete with the user's first analyze/download right after launch
             delay(90_000)
             var waited = 0
-            while ((busy.get() > 0 || DownloadCenter.items.value.any { it.status == Status.RUNNING }) && waited < 20) { delay(30_000); waited++ }
-            if (busy.get() > 0 || DownloadCenter.items.value.any { it.status == Status.RUNNING }) return
+            while ((busy.get() > 0 || ytActive.get() > 0) && waited < 20) { delay(30_000); waited++ }
+            if (busy.get() > 0 || ytActive.get() > 0) return
+            if (AppSettings.dataSaver.value && NetworkMonitor.current().costly) return
             updateYtDlp(ctx)
         } catch (t: Throwable) {
-            android.util.Log.w("Sesos", "auto update skipped: " + t.message)
+            DLog.w("auto update skipped: " + t.message)
         }
     }
 
@@ -140,24 +175,6 @@ object Engine {
 
     private fun needsEngineUpdate(msg: String) =
         Regex("403|forbidden|sign in|confirm you.re not a bot|unable to extract|nsig|player", RegexOption.IGNORE_CASE).containsMatchIn(msg)
-
-    /** Adds the saved session of this site (if any) + consistent user agent + throttling. */
-    private suspend fun applyAuth(req: YoutubeDLRequest, url: String) {
-        val site = Site.forUrl(url) ?: return
-        if (!CookieStore.hasSession(site)) return
-        req.addOption("--cookies", CookieStore.file(site).absolutePath)
-        CookieStore.userAgent()?.let { req.addOption("--user-agent", it) }
-        req.addOption("--sleep-requests", "1")
-        Throttle.awaitSlot()
-    }
-
-    private fun applyAuthBlocking(req: YoutubeDLRequest, url: String) {
-        val site = Site.forUrl(url) ?: return
-        if (!CookieStore.hasSession(site)) return
-        req.addOption("--cookies", CookieStore.file(site).absolutePath)
-        CookieStore.userAgent()?.let { req.addOption("--user-agent", it) }
-        req.addOption("--sleep-requests", "1")
-    }
 
     private data class Auth(val cookies: Boolean, val ua: Boolean)
     private data class Attempt(val url: String, val client: String?, val auth: Auth)
@@ -186,7 +203,8 @@ object Engine {
     private fun applyAuthWith(req: YoutubeDLRequest, url: String, auth: Auth, sleep: Boolean) {
         val site = Site.forUrl(url) ?: return
         if (!auth.cookies || !CookieStore.hasSession(site)) return
-        req.addOption("--cookies", CookieStore.file(site).absolutePath)
+        val cookies = CookieStore.cookiePath(site) ?: return
+        req.addOption("--cookies", cookies)
         if (auth.ua) CookieStore.userAgent()?.let { req.addOption("--user-agent", it) }
         if (sleep) req.addOption("--sleep-requests", "1")
     }
@@ -232,16 +250,6 @@ object Engine {
         return listOf(Attempt(url, null, defaultAuth))
     }
 
-    private fun cookieHeader(site: Site): String? {
-        val f = CookieStore.file(site)
-        if (!f.exists()) return null
-        val parts = f.readLines().filter { !it.startsWith("#") || it.startsWith("#HttpOnly_") }.mapNotNull { l ->
-            val c = l.removePrefix("#HttpOnly_").split('\t')
-            if (c.size >= 7) c[5] + "=" + c[6] else null
-        }
-        return parts.joinToString("; ").ifBlank { null }
-    }
-
     private const val DESKTOP_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
@@ -252,7 +260,7 @@ object Engine {
             val conn = (URL(page).openConnection() as HttpURLConnection).apply {
                 setRequestProperty("User-Agent", DESKTOP_UA)
                 setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-                cookieHeader(Site.FACEBOOK)?.let { setRequestProperty("Cookie", it) }
+                CookieStore.cookieHeader(Site.FACEBOOK)?.let { setRequestProperty("Cookie", it) }
                 connectTimeout = 10_000; readTimeout = 12_000
                 instanceFollowRedirects = true
             }
@@ -278,29 +286,33 @@ object Engine {
     private fun unescapeHtml(s: String): String =
         try { android.text.Html.fromHtml(s, android.text.Html.FROM_HTML_MODE_LEGACY).toString() } catch (_: Throwable) { s }
 
-    /** Video height that matches the screen (and what the connection can carry), so the player never wastes data on pixels it cannot show. */
-    fun targetHeight(): Int {
+    /** Highest preview height the screen, the connection type and Data Saver allow, before any speed measurement. */
+    fun policyCap(): Int {
         val ctx = appCtx ?: return 480
         val dm = ctx.resources.displayMetrics
-        val playerH = minOf(dm.widthPixels, dm.heightPixels) * 9 / 16
-        val byScreen = intArrayOf(240, 360, 480, 720, 1080).firstOrNull { it >= playerH } ?: 1080
-        val kbps = try {
-            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
-            cm.getNetworkCapabilities(cm.activeNetwork)?.linkDownstreamBandwidthKbps ?: 0
-        } catch (_: Throwable) { 0 }
-        val cap = when {
-            kbps <= 0 -> 720
-            kbps < 2_500 -> 240
-            kbps < 5_000 -> 360
-            kbps < 10_000 -> 480
-            else -> 720
-        }
-        return minOf(byScreen, cap).coerceAtLeast(240)
+        val byScreen = PreviewPolicy.screenCap(minOf(dm.widthPixels, dm.heightPixels) * 9 / 16)
+        val small = ctx.resources.configuration.smallestScreenWidthDp < PreviewPolicy.SMALL_SCREEN_DP
+        val mobile = NetworkMonitor.current().type == NetworkMonitor.Type.MOBILE
+        return PreviewPolicy.policyCap(byScreen, small, AppSettings.dataSaver.value, mobile)
+    }
+
+    /** [policyCap] further limited by what the connection can carry: measured speed first, the link speed Android reports as fallback. */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun targetHeight(): Int {
+        val ctx = appCtx ?: return 480
+        val policy = policyCap()
+        val measured = try {
+            PreviewPolicy.bandwidthCap(DefaultBandwidthMeter.getSingletonInstance(ctx).bitrateEstimate)
+        } catch (_: Throwable) { null }
+        val link = NetworkMonitor.current().downKbps.takeIf { it > 0 }?.let { PreviewPolicy.bandwidthCap(it * 1000L) }
+        val limit = listOfNotNull(measured, link).minOrNull() ?: policy
+        return minOf(policy, limit).coerceAtLeast(PreviewPolicy.LADDER.first())
     }
 
     /** Playback failed with this link: forget it and start the next analysis with another YouTube client. */
     fun invalidate(url: String) {
         synchronized(infoCache) { infoCache.remove(url) }
+        extractions.invalidate(url)
         clearInfo(url)
     }
 
@@ -320,8 +332,8 @@ object Engine {
     }
 
     /** The analysed info of this link (valid ~15 min) lets the download skip a second full extraction. */
-    private fun freshInfoFile(url: String): File? = try {
-        infoFileFor(url).takeIf { it.isFile && System.currentTimeMillis() - it.lastModified() < 15 * 60_000L }
+    private fun freshInfoFile(url: String, maxAgeMs: Long = 15 * 60_000L): File? = try {
+        infoFileFor(url).takeIf { it.isFile && System.currentTimeMillis() - it.lastModified() < maxAgeMs }
     } catch (_: Throwable) { null }
 
     fun clearInfo(url: String) { try { infoFileFor(url).delete() } catch (_: Throwable) {} }
@@ -357,7 +369,7 @@ object Engine {
             try { YoutubeDL.getInstance().destroyProcessById(id) } catch (_: Throwable) {}
         }
         try {
-            YoutubeDL.getInstance().execute(req, id) { _, _, _ -> }.out
+            tracked { YoutubeDL.getInstance().execute(req, id) { _, _, _ -> }.out }
         } catch (e: Exception) {
             if (timedOut.get()) throw IllegalStateException("timeout: the site took too long to answer", e)
             throw e
@@ -418,12 +430,14 @@ object Engine {
         } catch (_: Throwable) { null }
     }
 
-    suspend fun analyze(url: String): MediaInfo = withContext(Dispatchers.IO) {
-        synchronized(infoCache) { infoCache[url] }?.let { (t, mi) ->
-            if (System.currentTimeMillis() - t < 600_000L) return@withContext mi
-        }
+    /** Same URL within 5 minutes reuses the result; concurrent calls for one URL share a single extraction. */
+    private val extractions = ExtractionCache<MediaInfo>(ttlMs = 5 * 60_000L)
+
+    suspend fun analyze(url: String): MediaInfo = extractions.get(url) { analyzeUncached(url) }
+
+    private suspend fun analyzeUncached(url: String): MediaInfo = withContext(Dispatchers.IO) {
         // a saved analysis of this link (made minutes ago) answers instantly
-        freshInfoFile(url)?.let { f ->
+        freshInfoFile(url, 5 * 60_000L)?.let { f ->
             try {
                 val mi = parseInfo(url, f.readText(), false)
                 synchronized(infoCache) { infoCache[url] = System.currentTimeMillis() to mi }
@@ -491,33 +505,81 @@ object Engine {
             if (ac.isNotEmpty() && ac != "none" && ac != "null") hasA = true
         }
         val thumb = jo.optString("thumbnail", "").takeIf { it.isNotBlank() && it != "null" }
+        val duration = jo.optDouble("duration", 0.0).let { if (it.isNaN()) 0.0 else it }
+        val heights = hs.sortedDescending().take(6)
+        val previews = if (hasV) previewCandidates(jo) else emptyList()
         return MediaInfo(
             pageUrl = url,
             title = jo.optString("title", "").takeIf { it.isNotBlank() && it != "null" } ?: "Sesos",
             thumbnail = thumb,
             uploader = jo.optString("uploader", "").takeIf { it.isNotBlank() && it != "null" },
-            duration = jo.optDouble("duration", 0.0).toInt(),
-            heights = hs.sortedDescending().take(6),
+            duration = duration.toInt(),
+            heights = heights,
             hasVideo = hasV,
             hasAudio = hasA || hasV,
             imageUrl = if (!hasV && !hasA) thumb else null,
-            stream = if (hasV) pickStream(jo, targetHeight()) else null
+            stream = if (hasV) PreviewSelector.choose(previews, targetHeight())?.stream else null,
+            options = if (hasV) buildOptions(jo, heights, duration) else emptyList(),
+            previews = previews
         )
     }
 
-    private class Fmt(
-        val url: String, val h: Int, val v: Boolean, val a: Boolean, val proto: String,
-        val ext: String, val vc: String, val manifest: String?, val tbr: Double
+    private class SzFmt(
+        val h: Int, val w: Int, val v: Boolean, val a: Boolean, val ext: String, val tbr: Double,
+        val bytes: Long?, val exact: Boolean
     )
 
-    /** Chooses what the in-page player streams: muxed mp4 at the screen height, else HLS (adaptive), else video+audio merged. */
-    private fun pickStream(jo: JSONObject, target: Int): StreamSource? {
+    /** Size from what the site reports: a byte count (exact), an approximate count, or bitrate x duration (both estimates). */
+    private fun reportedSize(f: JSONObject, durationSec: Double): Pair<Long, Boolean>? {
+        val exact = f.optLong("filesize", 0L)
+        if (exact > 0L) return exact to true
+        val approx = f.optLong("filesize_approx", 0L)
+        if (approx > 0L) return approx to false
+        val tbr = f.optDouble("tbr", 0.0)
+        if (!tbr.isNaN() && tbr > 0.0 && durationSec > 0.0) return (tbr * 1000.0 / 8.0 * durationSec).toLong() to false
+        return null
+    }
+
+    private fun buildOptions(jo: JSONObject, heights: List<Int>, durationSec: Double): List<VideoOption> {
+        val fa = jo.optJSONArray("formats") ?: return heights.map { VideoOption(it, 0, null, false) }
+        val vids = ArrayList<SzFmt>()
+        val auds = ArrayList<SzFmt>()
+        for (i in 0 until fa.length()) {
+            val f = fa.optJSONObject(i) ?: continue
+            val vc = f.optString("vcodec", "none"); val ac = f.optString("acodec", "none")
+            val v = vc.isNotEmpty() && vc != "none" && vc != "null"
+            val a = ac.isNotEmpty() && ac != "none" && ac != "null"
+            if (!v && !a) continue
+            val sz = reportedSize(f, durationSec)
+            val tbr = f.optDouble("tbr", 0.0).let { if (it.isNaN()) 0.0 else it }
+            val item = SzFmt(f.optInt("height", 0), f.optInt("width", 0), v, a, f.optString("ext", ""), tbr, sz?.first, sz?.second ?: false)
+            if (v) vids.add(item) else auds.add(item)
+        }
+        val audio = auds.maxWithOrNull(compareBy<SzFmt>({ if (it.ext == "m4a") 1 else 0 }, { it.tbr }))
+        val audioBytes = audio?.bytes
+        return heights.map { h ->
+            val best = vids.filter { it.h == h }.maxWithOrNull(compareBy<SzFmt>({ if (it.ext == "mp4") 1 else 0 }, { it.tbr }))
+            val vb = best?.bytes
+            var size: Long? = null
+            var exact = false
+            if (best != null && vb != null) {
+                if (best.a) {
+                    size = vb; exact = best.exact
+                } else if (audioBytes != null && audio != null) {
+                    size = vb + audioBytes; exact = best.exact && audio.exact
+                }
+            }
+            VideoOption(h, best?.w ?: 0, size, exact)
+        }
+    }
+
+    private fun previewCandidates(jo: JSONObject): List<PreviewCandidate> {
         val fa = jo.optJSONArray("formats")
         if (fa == null) {
-            val u = jo.optString("url", "").takeIf { it.isNotBlank() && it != "null" } ?: return null
-            return StreamSource(u)
+            val u = jo.optString("url", "").takeIf { it.isNotBlank() && it != "null" } ?: return emptyList()
+            return listOf(PreviewCandidate(jo.optInt("height", 0), StreamSource(u), adaptive = false))
         }
-        val all = ArrayList<Fmt>()
+        val all = ArrayList<PFmt>()
         for (i in 0 until fa.length()) {
             val f = fa.optJSONObject(i) ?: continue
             val url = f.optString("url", "")
@@ -527,30 +589,14 @@ object Engine {
             val a = ac.isNotEmpty() && ac != "none" && ac != "null"
             if (!v && !a) continue
             all.add(
-                Fmt(
+                PFmt(
                     url, f.optInt("height", 0), v, a, f.optString("protocol", ""), f.optString("ext", ""), vc,
                     f.optString("manifest_url", "").takeIf { it.isNotBlank() && it != "null" },
                     f.optDouble("tbr", 0.0).let { if (it.isNaN()) 0.0 else it }
                 )
             )
         }
-        fun plain(f: Fmt) = f.proto == "https" || f.proto == "http"
-        val prog = all.filter { it.v && it.a && plain(it) }
-        val cmp = compareBy<Fmt>({ it.h }, { if (it.ext == "mp4") 1 else 0 }, { it.tbr })
-        val under = prog.filter { it.h in 1..target }.maxWithOrNull(cmp)
-        val any = under ?: prog.filter { it.h > target }.minByOrNull { it.h } ?: prog.firstOrNull()
-        if (under != null && under.h >= target) return StreamSource(under.url)
-
-        val hls = all.firstOrNull { it.proto.startsWith("m3u8") && it.v && it.a }?.let { it.manifest ?: it.url }
-        if (hls != null) return StreamSource(hls, null, true)
-
-        val vo = all.filter { it.v && !it.a && plain(it) && it.h in 1..target }
-            .maxWithOrNull(compareBy<Fmt>({ it.h }, { if (it.vc.startsWith("avc1")) 1 else 0 }, { it.tbr }))
-        val audios = all.filter { it.a && !it.v && plain(it) }
-        val ao = audios.filter { it.tbr <= 200.0 }.ifEmpty { audios }
-            .maxWithOrNull(compareBy<Fmt>({ if (it.ext == "m4a") 1 else 0 }, { it.tbr }))
-        if (vo != null && ao != null && vo.h > (any?.h ?: 0)) return StreamSource(vo.url, ao.url)
-        return any?.let { StreamSource(it.url) }
+        return PreviewSelector.candidates(all)
     }
 
     private fun fallbackImage(url: String): MediaInfo? {
@@ -605,29 +651,33 @@ object Engine {
         var attempt = 0
         var infoFile: File? = if (!all && info.pageUrl.isNotBlank()) freshInfoFile(info.pageUrl) else null
         while (attempt < clients.size) {
-            if (DownloadCenter.canceled.contains(id)) throw IllegalStateException("canceled")
+            if (DownloadCenter.stopRequested(id)) throw IllegalStateException("stopped")
             Site.forUrl(info.pageUrl)?.let { if (CookieStore.hasSession(it)) Throttle.awaitSlot() }
             val req = buildRequest(info, kind, height, all, tmpDir, clients[attempt], infoFile)
+            DLog.d("yt-dlp execute id=$id client=${clients[attempt]} savedInfo=${infoFile != null} resumeParts=${tmpDir.listFiles()?.count { it.name.contains(".part") } ?: 0}")
             try {
-                YoutubeDL.getInstance().execute(req, id) { p, eta, _ ->
-                    lastEta = eta
-                    if (p >= 0f) progress((p / 100f).coerceIn(0f, 1f))
+                tracked {
+                    YoutubeDL.getInstance().execute(req, id) { p, eta, _ ->
+                        lastEta = eta
+                        if (p >= 0f) progress((p / 100f).coerceIn(0f, 1f))
+                    }
                 }
                 lastError = null
                 break
             } catch (e: Exception) {
-                if (DownloadCenter.canceled.contains(id)) throw e
+                if (DownloadCenter.stopRequested(id)) throw e
                 // A playlist with some unavailable items still yields the rest.
                 if (all && outputs(tmpDir).isNotEmpty()) { lastError = null; break }
                 lastError = e
                 // stale/unusable saved info: redo with a normal full extraction, same client
-                if (infoFile != null) { infoFile = null; outputs(tmpDir).forEach { it.delete() }; continue }
+                if (infoFile != null) { infoFile = null; DLog.w("download: saved info unusable, extracting again id=$id"); continue }
                 // first sign of a site change: pull the newest yt-dlp once, then retry the same client
                 if (!updatedOnce && needsEngineUpdate(e.message ?: "")) {
                     updatedOnce = true
                     val ctx = appCtx
-                    if (ctx != null && DownloadCenter.items.value.count { it.status == Status.RUNNING } <= 1) {
-                        try { updateYtDlp(ctx); lastSent = -1f; continue } catch (_: Throwable) {}
+                    if (ctx != null) {
+                        val r = try { updateYtDlp(ctx) } catch (_: Throwable) { null }
+                        if (r?.outcome == YtDlpUpdater.Outcome.UPDATED) { lastSent = -1f; continue }
                     }
                 }
                 attempt++
@@ -653,6 +703,8 @@ object Engine {
         if (!all) req.addOption("--no-playlist")
         req.addOption("--no-mtime")
         req.addOption("--no-warnings")
+        // resume a partial <name>.part left by an interrupted attempt (yt-dlp sends a Range header and restarts if the server refuses)
+        req.addOption("--continue")
         req.addOption("--retries", "5")
         req.addOption("--fragment-retries", "5")
         req.addOption("--extractor-retries", "3")
@@ -685,7 +737,7 @@ object Engine {
     }
 
     private fun outputs(dir: File): List<File> = dir.listFiles().orEmpty().filter {
-        it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") && !it.name.endsWith(".temp")
+        it.isFile && !it.name.contains(".part") && !it.name.endsWith(".ytdl") && !it.name.endsWith(".temp") && it.length() > 0L
     }.sortedBy { it.name }
 
     private fun downloadImage(info: MediaInfo, tmpDir: File, onProgress: (Float) -> Unit): File {

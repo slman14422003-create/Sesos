@@ -16,9 +16,15 @@ class SesosApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        DLog.init(this)
         CookieStore.init(this)
-        // leftovers of interrupted downloads would otherwise pile up forever
-        appScope.launch(Dispatchers.IO) { try { java.io.File(cacheDir, "dl").deleteRecursively(); java.io.File(cacheDir, "info").deleteRecursively() } catch (_: Throwable) {} }
+        AppSettings.init(this)
+        NetworkMonitor.init(this)
+        DownloadScheduler.init(this)
+        DownloadCenter.init(this)
+        DownloadNotifier.init(this)
+        // stale leftovers go, but partial files of running or resumable downloads stay (see TempCleaner)
+        appScope.launch(Dispatchers.IO) { TempCleaner.run(this@SesosApp) }
         appScope.launch(Dispatchers.IO) {
             Engine.init(this@SesosApp)
             // refresh yt-dlp quietly in the background so site changes never break downloads

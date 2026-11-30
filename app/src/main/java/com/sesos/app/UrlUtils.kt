@@ -26,4 +26,25 @@ object UrlUtils {
 
     fun safeName(s: String): String =
         s.replace(Regex("[\\\\/:*?\"<>|\\n\\r]"), "_").replace("..", "_").trim().take(80).ifBlank { "sesos" }
+
+    private fun queryParam(query: String?, key: String): String? =
+        query?.split('&')?.firstOrNull { it.substringBefore('=') == key }?.substringAfter('=', "")?.takeIf { it.isNotBlank() }
+
+    /**
+     * True for pages that are a whole list rather than one video: a YouTube /playlist?list= page, a SoundCloud set,
+     * a Dailymotion or Vimeo collection. A watch link that merely carries list= stays a single video.
+     */
+    fun isPlaylistUrl(u: String): Boolean = try {
+        val uri = URI(u)
+        val host = uri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: ""
+        val path = uri.path ?: ""
+        when {
+            host == "youtube.com" || host == "music.youtube.com" ->
+                path.trimEnd('/') == "/playlist" && queryParam(uri.rawQuery, "list") != null
+            host == "soundcloud.com" -> Regex("^/[^/]+/sets/[^/]+/?$").matches(path)
+            host == "dailymotion.com" -> path.startsWith("/playlist/")
+            host == "vimeo.com" -> path.startsWith("/showcase/") || path.startsWith("/album/")
+            else -> false
+        }
+    } catch (_: Exception) { false }
 }

@@ -67,6 +67,7 @@ import coil.compose.AsyncImage
 import com.sesos.app.DownloadCenter
 import com.sesos.app.DownloadItem
 import com.sesos.app.DownloadService
+import com.sesos.app.ErrorReport
 import com.sesos.app.Kind
 import com.sesos.app.MainActivity
 import com.sesos.app.MainViewModel
@@ -100,8 +101,8 @@ fun SharePopup(vm: MainViewModel, onClose: () -> Unit) {
     }
     val scrimAlpha = 0.6f * (1f - (if (sheetH > 0) (dragY.value / sheetH).coerceIn(0f, 1f) else 0f))
 
-    val started = vm.popupStartedAt
-    val item = if (started > 0L) items.firstOrNull { (it.id.substringBefore('-').toLongOrNull() ?: 0L) >= started } else null
+    val downloadId = vm.currentDownloadId
+    val item = if (downloadId != null) items.firstOrNull { it.id == downloadId } else null
     val info = vm.info
     val err = vm.error
 
@@ -157,7 +158,7 @@ fun SharePopup(vm: MainViewModel, onClose: () -> Unit) {
                             }
                         }
                         when {
-                            started > 0L -> ProgressBlock(item, { dismiss() }) { d -> ctx.open(d) }
+                            downloadId != null -> ProgressBlock(item, { dismiss() }, { vm.retryCurrent() }) { d -> ctx.open(d) }
                             err != null -> ErrorBlock(err, { dismiss() }) {
                                 ctx.startActivity(Intent(ctx, MainActivity::class.java))
                                 dismiss()
@@ -200,8 +201,8 @@ private fun ErrorBlock(message: String, onClose: () -> Unit, onOpenApp: () -> Un
 
 @Composable
 private fun OptionsBlock(info: MediaInfo, vm: MainViewModel) {
+    MobileDataDialog(vm)
     fun start(kind: Kind, h: Int? = null) {
-        vm.popupStartedAt = System.currentTimeMillis()
         vm.download(kind, h)
     }
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
@@ -232,15 +233,33 @@ private fun OptionsBlock(info: MediaInfo, vm: MainViewModel) {
 }
 
 @Composable
-private fun ProgressBlock(item: DownloadItem?, onClose: () -> Unit, onOpen: (DownloadItem) -> Unit) {
+private fun ProgressBlock(item: DownloadItem?, onClose: () -> Unit, onRetry: () -> Unit, onOpen: (DownloadItem) -> Unit) {
     if (item == null) {
-        Busy(stringResource(R.string.download_starting))
+        // the item is registered before the service starts, so a missing one means it was canceled and removed
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.download_canceled),
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
+        }
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         when (item.status) {
             Status.RUNNING -> {
+                if (!item.started) Text(
+                    stringResource(R.string.download_starting),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                ) else if (item.attempt > 0) Text(
+                    stringResource(R.string.download_retrying, item.attempt),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 if (item.progress > 0f) LinearProgressIndicator(
                     progress = { item.progress },
                     modifier = Modifier.fillMaxWidth().clip(CircleShape),
@@ -279,11 +298,28 @@ private fun ProgressBlock(item: DownloadItem?, onClose: () -> Unit, onOpen: (Dow
             }
             Status.ERROR -> {
                 Text(
-                    stringResource(R.string.download_failed, item.message ?: ""),
+                    errorText(item),
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall
                 )
-                TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    if (item.url != null) Button(onClick = onRetry, shape = RoundedCornerShape(Corners.pill)) {
+                        Text(stringResource(R.string.retry))
+                    }
+                    TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
+                }
+                val ctx = LocalContext.current
+                TextButton(onClick = { ErrorReport.copy(ctx, item.id, item.errorType, item.message, item.url) }) {
+                    Text(stringResource(R.string.copy_report))
+                }
+            }
+            Status.QUEUED, Status.PAUSED -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(if (item.status == Status.PAUSED) R.string.paused else if (item.waitingWifi) R.string.waiting_wifi else R.string.queued),
+                    Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium
+                )
+                if (item.status == Status.PAUSED) TextButton(onClick = { DownloadService.resume(item.id) }) { Text(stringResource(R.string.resume)) }
+                TextButton(onClick = { DownloadService.cancel(item.id) }) { Text(stringResource(R.string.cancel)) }
             }
             Status.CANCELED -> Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(

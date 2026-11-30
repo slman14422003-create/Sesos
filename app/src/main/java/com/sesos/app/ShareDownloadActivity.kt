@@ -6,6 +6,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import android.widget.Toast
+import com.sesos.app.ui.NotificationPermissionPrompt
 import com.sesos.app.ui.SharePopup
 
 class ShareDownloadActivity : ComponentActivity() {
@@ -18,8 +20,14 @@ class ShareDownloadActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        DownloadCenter.recoverInterrupted()
         if (savedInstanceState == null) handle(intent)
-        setContent { SharePopup(vm) { finish() } }
+        setContent {
+            NotificationPermissionPrompt {
+                Toast.makeText(this, R.string.notif_denied_hint, Toast.LENGTH_LONG).show()
+            }
+            SharePopup(vm) { finish() }
+        }
     }
 
     override fun finish() {

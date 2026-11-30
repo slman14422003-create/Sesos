@@ -31,3 +31,15 @@ browser.runtime.onMessage.addListener((msg) => {
 });
 
 setTimeout(pushCookies, 3000);
+
+// Facebook/Instagram/YouTube change the address with history.pushState and never reload the page.
+// webNavigation reports those changes right away, without waiting for the content script poll.
+function reportNav(d) {
+  if (!d || d.frameId !== 0 || !d.url) return;
+  browser.runtime.sendNativeMessage("browser", { type: "url", url: d.url, ua: "" }).catch(() => {});
+}
+try {
+  browser.webNavigation.onHistoryStateUpdated.addListener(reportNav);
+  browser.webNavigation.onReferenceFragmentUpdated.addListener(reportNav);
+  browser.webNavigation.onCommitted.addListener(reportNav);
+} catch (e) {}

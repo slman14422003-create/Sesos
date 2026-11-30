@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.runtime.LaunchedEffect
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.sesos.app.ui.AppShell
+import com.sesos.app.ui.NotificationPermissionPrompt
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
@@ -27,12 +28,12 @@ class MainActivity : ComponentActivity() {
         installSplashScreen().setOnExitAnimationListener { it.remove() }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        DownloadCenter.recoverInterrupted()
         if (savedInstanceState == null) handle(intent)
         setContent {
-            val askNotif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+            NotificationPermissionPrompt { vm.notificationsDenied() }
             val askStorage = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
             LaunchedEffect(Unit) {
-                if (Build.VERSION.SDK_INT >= 33) askNotif.launch(Manifest.permission.POST_NOTIFICATIONS)
                 if (Build.VERSION.SDK_INT <= 28) {
                     askStorage.launch(
                         arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
@@ -41,6 +42,11 @@ class MainActivity : ComponentActivity() {
             }
             AppShell(vm, search)
         }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) vm.onWindowFocused(search.text)
     }
 
     override fun onNewIntent(intent: Intent) {

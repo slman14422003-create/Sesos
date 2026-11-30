@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,13 +41,21 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.sesos.app.AppSettings
+import com.sesos.app.NetworkMonitor
+import com.sesos.app.PreviewSelector
+import com.sesos.app.QualityGovernor
+import com.sesos.app.StreamSource
+import kotlinx.coroutines.delay
 import com.sesos.app.Engine
 import com.sesos.app.MediaInfo
 import com.sesos.app.R
@@ -66,8 +75,14 @@ internal fun InlinePlayer(
 ) {
     val ctx = LocalContext.current
     var ready by remember { mutableStateOf(false) }
+    var playingHeight by remember { mutableStateOf(0) }
+    var current by remember { mutableStateOf<StreamSource?>(null) }
     val onErrorNow by rememberUpdatedState(onError)
+    val dataSaver by AppSettings.dataSaver.collectAsState()
+    val everReady = remember { BooleanArray(1) }
 
+    // one meter for the whole app: the player feeds it, and Engine.targetHeight() reads it for the next preview
+    val meter = remember { DefaultBandwidthMeter.getSingletonInstance(ctx) }
     val http = remember {
         DefaultHttpDataSource.Factory()
             .setUserAgent(UA)
@@ -78,6 +93,7 @@ internal fun InlinePlayer(
     val exo = remember {
         val load = DefaultLoadControl.Builder().setBufferDurationsMs(5_000, 30_000, 500, 1_000).build()
         ExoPlayer.Builder(ctx)
+            .setBandwidthMeter(meter)
             .setLoadControl(load)
             .setMediaSourceFactory(DefaultMediaSourceFactory(http))
             .build()
@@ -93,7 +109,11 @@ internal fun InlinePlayer(
     DisposableEffect(exo) {
         val l = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY) ready = true
+                if (state == Player.STATE_READY) { ready = true; everReady[0] = true }
+            }
+
+            override fun onVideoSizeChanged(size: VideoSize) {
+                if (size.height > 0) playingHeight = size.height
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -111,23 +131,47 @@ internal fun InlinePlayer(
         onDispose { owner.lifecycle.removeObserver(o) }
     }
 
+    fun sourceFor(st: StreamSource): androidx.media3.exoplayer.source.MediaSource {
+        if (st.audio != null) {
+            val f = ProgressiveMediaSource.Factory(http)
+            return MergingMediaSource(
+                f.createMediaSource(MediaItem.fromUri(st.video)),
+                f.createMediaSource(MediaItem.fromUri(st.audio))
+            )
+        }
+        val b = MediaItem.Builder().setUri(st.video)
+        if (st.hls) b.setMimeType(MimeTypes.APPLICATION_M3U8)
+        else if (st.dash) b.setMimeType(MimeTypes.APPLICATION_MPD)
+        return DefaultMediaSourceFactory(http).createMediaSource(b.build())
+    }
+
     LaunchedEffect(info.stream, gen) {
         val st = info.stream ?: return@LaunchedEffect
         ready = false
-        if (st.audio != null) {
-            val f = ProgressiveMediaSource.Factory(http)
-            exo.setMediaSource(
-                MergingMediaSource(
-                    f.createMediaSource(MediaItem.fromUri(st.video)),
-                    f.createMediaSource(MediaItem.fromUri(st.audio))
-                )
-            )
-        } else if (st.hls) {
-            exo.setMediaItem(MediaItem.Builder().setUri(st.video).setMimeType(MimeTypes.APPLICATION_M3U8).build())
-        } else {
-            exo.setMediaItem(MediaItem.fromUri(st.video))
-        }
+        everReady[0] = false
+        current = st
+        exo.setMediaSource(sourceFor(st))
         exo.prepare()
+    }
+
+    // Watches the measured speed once a second. HLS/DASH adapt by themselves, so only their ceiling moves; a plain
+    // file is swapped for a lighter or better one taken from the streams the single analysis already found.
+    LaunchedEffect(exo, info.previews) {
+        var policy = Engine.policyCap()
+        var gov = QualityGovernor(policy, Engine.targetHeight())
+        while (true) {
+            delay(1_000)
+            if (exo.playbackState == Player.STATE_IDLE || exo.playbackState == Player.STATE_ENDED) continue
+            val p = Engine.policyCap()
+            if (p != policy) {
+                policy = p
+                gov = QualityGovernor(policy, minOf(gov.cap, policy))
+                applyCap(exo, info, current, gov.cap, ::sourceFor) { current = it }
+            }
+            val rebuffering = everReady[0] && exo.playbackState == Player.STATE_BUFFERING
+            val changed = gov.onSample(meter.bitrateEstimate, rebuffering) ?: continue
+            applyCap(exo, info, current, changed, ::sourceFor) { current = it }
+        }
     }
 
     Box(
@@ -149,6 +193,19 @@ internal fun InlinePlayer(
                 }
             }
         )
+        if (ready && !failed && playingHeight > 0) {
+            Text(
+                "${playingHeight}p" + if (dataSaver) " · Data Saver" else "",
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(Spacing.sm)
+                    .clip(RoundedCornerShape(Corners.sm))
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = Spacing.sm, vertical = 2.dp)
+            )
+        }
         if (!ready || failed) {
             AsyncImage(
                 model = info.thumbnail,
@@ -180,4 +237,29 @@ internal fun InlinePlayer(
             }
         }
     }
+}
+
+/**
+ * Applies a new quality ceiling without a new analysis. Manifests keep adapting under the new ceiling; for a plain
+ * file the best candidate under it is loaded and playback continues from the same second.
+ */
+@OptIn(androidx.media3.common.util.UnstableApi::class)
+private fun applyCap(
+    exo: ExoPlayer,
+    info: MediaInfo,
+    current: StreamSource?,
+    cap: Int,
+    build: (StreamSource) -> androidx.media3.exoplayer.source.MediaSource,
+    onSwitched: (StreamSource) -> Unit
+) {
+    exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setMaxVideoSize(Int.MAX_VALUE, cap).build()
+    if (current == null || current.hls || current.dash) return
+    val next = PreviewSelector.choose(info.previews, cap)?.takeIf { !it.adaptive }?.stream ?: return
+    if (next == current) return
+    val pos = exo.currentPosition
+    val play = exo.playWhenReady
+    exo.setMediaSource(build(next), pos)
+    exo.prepare()
+    exo.playWhenReady = play
+    onSwitched(next)
 }

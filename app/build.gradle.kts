@@ -2,10 +2,13 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("com.google.devtools.ksp")
 }
 
 val ytdlAndroid = "0.18.1"
 // ABI list comes from -Pabis=...; the default is arm64 only, the armv7 workflow passes armeabi-v7a
+// R8 is on by default for release; -Pminify=false turns it off
+val minify = (findProperty("minify") as String?)?.toBoolean() ?: true
 val abiList: List<String> = (findProperty("abis") as String?)?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: listOf("arm64-v8a")
 val ksFile: String? = System.getenv("KEYSTORE_FILE")
 // Secrets pasted into GitHub often carry a trailing newline or invisible characters -> keep printable ASCII only
@@ -30,6 +33,9 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "1.0"
+        resValue("string", "ytdl_library_version", ytdlAndroid)
+        // AGP 8.7 form of the locale filter (androidResources.localeFilters needs 8.8)
+        resourceConfigurations += listOf("ar", "en")
     }
 
     signingConfigs {
@@ -45,8 +51,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false // R8 gives only a few MB here; the size is native libs. Turn on only after testing.
-            isShrinkResources = false
+            isMinifyEnabled = minify
+            isShrinkResources = minify
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = if (ksFile != null) signingConfigs.getByName("release")
             else signingConfigs.getByName("debug")
@@ -69,6 +75,8 @@ android {
             isUniversalApk = false
         }
     }
+
+    testOptions { unitTests.isReturnDefaultValues = true }
 
     buildFeatures { compose = true }
     compileOptions {
@@ -98,6 +106,7 @@ dependencies {
     // in-app video preview (progressive mp4 / HLS) before downloading
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
+    implementation("androidx.media3:media3-exoplayer-dash:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
 
     // Real Firefox engine (not WebView): Meta pages render and log in normally.
@@ -110,4 +119,13 @@ dependencies {
     // yt-dlp engine (bundled Python + yt-dlp) and ffmpeg for merging / mp3 conversion
     implementation("io.github.junkfood02.youtubedl-android:library:$ytdlAndroid")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:$ytdlAndroid")
+
+    // persistent download state: Room keeps the items, DataStore keeps small flags
+    implementation("androidx.room:room-runtime:2.6.1")
+    implementation("androidx.room:room-ktx:2.6.1")
+    ksp("androidx.room:room-compiler:2.6.1")
+    implementation("androidx.datastore:datastore-preferences:1.1.1")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
 }

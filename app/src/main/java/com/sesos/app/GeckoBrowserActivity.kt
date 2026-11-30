@@ -3,7 +3,6 @@ package com.sesos.app
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -75,7 +74,7 @@ object GeckoBridge {
             message: Any,
             sender: WebExtension.MessageSender
         ): GeckoResult<Any>? {
-            try { handle(message) } catch (e: Throwable) { Log.e("Sesos", "gecko message", e) }
+            try { handle(message) } catch (e: Throwable) { DLog.e("gecko message", e) }
             return null
         }
     }
@@ -88,7 +87,7 @@ object GeckoBridge {
             .ensureBuiltIn("resource://android/assets/sesos-ext/", "sesos@sesos.app")
             .accept(
                 { ext -> ext?.setMessageDelegate(delegate, "browser") },
-                { e -> Log.e("Sesos", "extension install failed", e) }
+                { e -> DLog.e("extension install failed", e) }
             )
     }
 
@@ -96,7 +95,11 @@ object GeckoBridge {
         val o = message as? JSONObject ?: return
         when (o.optString("type")) {
             "url" -> {
-                url.value = o.optString("url")
+                val next = o.optString("url")
+                if (next.isNotBlank() && next != url.value) {
+                    DLog.d("browser url changed: ${url.value} -> $next")
+                    url.value = next
+                }
                 val ua = o.optString("ua")
                 if (ua.isNotBlank()) CookieStore.saveUserAgent(ua)
             }
@@ -272,11 +275,13 @@ private fun GeckoScreen(site: Site, startUrl: String?, onClose: () -> Unit) {
                         shadowElevation = 8.dp,
                         modifier = Modifier.bounceClick {
                             if (!signedIn) Toast.makeText(ctx, notSignedText, Toast.LENGTH_SHORT).show()
+                            val target = GeckoBridge.url.value.ifBlank { url }
+                            DLog.i("browser download tap url=$target")
                             ctx.startActivity(
                                 Intent(ctx, ShareDownloadActivity::class.java).apply {
                                     action = Intent.ACTION_SEND
                                     type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, url)
+                                    putExtra(Intent.EXTRA_TEXT, target)
                                 }
                             )
                         }

@@ -44,6 +44,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import com.sesos.app.ErrorType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -54,11 +56,16 @@ import coil.compose.AsyncImage
 import com.sesos.app.DownloadCenter
 import com.sesos.app.DownloadItem
 import com.sesos.app.DownloadService
+import com.sesos.app.ErrorReport
+import com.sesos.app.FileAccess
 import com.sesos.app.Kind
 import com.sesos.app.MainViewModel
 import com.sesos.app.MediaInfo
 import com.sesos.app.R
 import com.sesos.app.Status
+import com.sesos.app.Resolution
+import com.sesos.app.SizeText
+import androidx.compose.material3.AlertDialog
 
 /** Space the screens leave at the bottom so the floating bar never covers content. */
 val LocalBarInset = compositionLocalOf { 96.dp }
@@ -221,12 +228,12 @@ internal fun FormatRow(title: String, sub: String?, icon: Int, onClick: () -> Un
     }
 }
 
-private fun qualityName(h: Int): String = when {
-    h >= 2160 -> "4K"
-    h >= 1440 -> "2K"
-    h >= 1080 -> "Full HD"
-    h >= 720 -> "HD"
-    else -> "SD"
+/** "~12.3 MB" for an estimate, "12.3 MB" for a size the site reported as a byte count. */
+@Composable
+internal fun sizeText(bytes: Long?, exact: Boolean): String = when {
+    bytes == null || bytes <= 0L -> stringResource(R.string.size_unknown)
+    exact -> stringResource(R.string.size_exact, SizeText.bytes(bytes))
+    else -> stringResource(R.string.size_estimated, SizeText.bytes(bytes))
 }
 
 /** The list of choices shared by the home options card and the share pop-up. */
@@ -247,7 +254,10 @@ internal fun FormatList(
                 FormatRow("MP4", stringResource(R.string.best_quality), R.drawable.ic_video) { onVideo(null) }
             }
             info.heights.take(maxVideo).forEach { h ->
-                FormatRow("MP4 • ${h}p", qualityName(h), R.drawable.ic_video) { onVideo(h) }
+                val opt = info.options.firstOrNull { it.height == h }
+                // while the full analysis is still running the size is simply not known yet: show nothing instead of a guess
+                val sub = if (opt == null && refining) null else sizeText(opt?.sizeBytes, opt?.sizeExact == true)
+                FormatRow("MP4 • " + Resolution.label(opt?.width ?: 0, h), sub, R.drawable.ic_video) { onVideo(h) }
             }
         }
         if (info.hasAudio) {
@@ -314,13 +324,24 @@ internal fun InfoCard(info: MediaInfo, vm: MainViewModel) {
 internal fun DownloadRow(d: DownloadItem, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
     val smooth by animateFloatAsState(d.progress, tween(350, easing = LinearEasing), label = "bar")
-    SesosCard(modifier) {
+    // canceled (and expired failed) rows fade out over 600 ms before they leave the list
+    val fade by animateFloatAsState(if (d.removing) 0f else 1f, tween(DownloadCenter.FADE_MS.toInt(), easing = LinearEasing), label = "fade")
+    SesosCard(modifier.graphicsLayer { alpha = fade }) {
         Row(Modifier.padding(Spacing.md), horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
             if (d.thumbnail != null) Thumb(d.thumbnail, 56.dp, R.drawable.ic_music_note)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                 Text(d.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 when (d.status) {
                     Status.RUNNING -> {
+                        if (!d.started) Text(
+                            stringResource(R.string.download_starting),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        ) else if (d.attempt > 0) Text(
+                            stringResource(R.string.download_retrying, d.attempt),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         if (d.progress > 0f) LinearProgressIndicator(
                             progress = { smooth },
                             modifier = Modifier.fillMaxWidth().clip(CircleShape),
@@ -337,11 +358,17 @@ internal fun DownloadRow(d: DownloadItem, modifier: Modifier = Modifier) {
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             val pct = (d.progress * 100).toInt()
+                            val sizePart = if (d.sizeBytes > 0L) " · " + sizeText(d.sizeBytes, d.sizeExact) else ""
                             Text(
-                                if (d.eta > 0) "$pct% · " + stringResource(R.string.eta_left, "%d:%02d".format(d.eta / 60, d.eta % 60)) else "$pct%",
+                                (if (d.eta > 0) "$pct% · " + stringResource(R.string.eta_left, "%d:%02d".format(d.eta / 60, d.eta % 60)) else "$pct%") + sizePart,
                                 style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
                             )
+                            // pausing keeps the partial file; only offered when the server accepts range requests (or is not known to refuse)
+                            if (d.resumable && d.kind != Kind.IMAGE) TextButton(onClick = { DownloadService.pause(d.id) }) {
+                                Text(stringResource(R.string.pause))
+                            }
                             TextButton(onClick = { DownloadService.cancel(d.id) }) {
                                 Text(stringResource(R.string.cancel), color = MaterialTheme.colorScheme.error)
                             }
@@ -351,71 +378,113 @@ internal fun DownloadRow(d: DownloadItem, modifier: Modifier = Modifier) {
                         Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
                         Spacer(Modifier.width(Spacing.sm))
                         Text(stringResource(R.string.download_done), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                        TextButton(onClick = { DownloadCenter.remove(d.id) }) {
+                        TextButton(onClick = { ctx.open(d) }) { Text(stringResource(R.string.open)) }
+                        TextButton(onClick = { DownloadCenter.dismiss(d.id) }) {
                             Text(stringResource(R.string.hide), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     Status.ERROR -> Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                        val m = d.message.orEmpty()
                         Text(
-                            stringResource(R.string.download_failed, m),
+                            errorText(d),
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
-                            maxLines = 3,
+                            maxLines = 4,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (m.contains("403") || m.contains("forbidden", true)) Text(
-                            stringResource(R.string.err_hint_403),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall
-                        )
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            if (d.url != null) TextButton(onClick = {
-                                DownloadCenter.remove(d.id)
-                                DownloadService.start(
-                                    ctx,
-                                    MediaInfo(d.url, d.title, d.thumbnail, null, 0, emptyList(), false, true, null),
-                                    d.kind, null, false
-                                )
-                            }) { Text(stringResource(R.string.retry)) }
-                            TextButton(onClick = { DownloadCenter.remove(d.id) }) {
-                                Text(stringResource(R.string.hide), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            TextButton(onClick = { ErrorReport.copy(ctx, d.id, d.errorType, d.message, d.url) }) {
+                                Text(stringResource(R.string.copy_report))
+                            }
+                            TextButton(onClick = { DownloadCenter.dismiss(d.id) }) { Text(stringResource(R.string.hide)) }
+                            if (d.url != null) TextButton(onClick = { DownloadService.retry(ctx, d) }) {
+                                Text(stringResource(R.string.retry))
                             }
                         }
                     }
-                    Status.CANCELED -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Status.QUEUED, Status.PAUSED -> Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            stringResource(R.string.download_canceled),
-                            Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodyMedium,
+                            stringResource(
+                                if (d.status == Status.PAUSED) R.string.paused else if (d.waitingWifi) R.string.waiting_wifi else R.string.queued
+                            ),
+                            Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        TextButton(onClick = { DownloadCenter.remove(d.id) }) {
-                            Text(stringResource(R.string.hide), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (d.status == Status.PAUSED) TextButton(onClick = { DownloadService.resume(d.id) }) { Text(stringResource(R.string.resume)) }
+                        TextButton(onClick = { DownloadService.cancel(d.id) }) {
+                            Text(stringResource(R.string.cancel), color = MaterialTheme.colorScheme.error)
                         }
                     }
+                    Status.CANCELED -> Text(
+                        stringResource(R.string.download_canceled),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
     }
 }
 
+/** Failure line shown to the user: the engine's message plus a plain-language hint for the classified cause. */
+@Composable
+internal fun errorText(d: DownloadItem): String {
+    val hint = when (d.errorType) {
+        ErrorType.NETWORK -> R.string.err_hint_network
+        ErrorType.HTTP_403 -> R.string.err_hint_forbidden
+        ErrorType.AUTH -> R.string.err_hint_auth
+        ErrorType.EXPIRED_URL -> R.string.err_hint_expired
+        ErrorType.UNSUPPORTED -> R.string.err_hint_unsupported
+        ErrorType.STORAGE -> R.string.err_hint_storage
+        ErrorType.SERVICE_START -> R.string.err_hint_service
+        ErrorType.STARTUP_TIMEOUT -> R.string.err_hint_timeout
+        ErrorType.INTERRUPTED -> R.string.err_hint_interrupted
+        else -> null
+    }?.let { stringResource(it) }
+    val m = d.message.orEmpty()
+    return when {
+        hint != null && m.isNotBlank() -> stringResource(R.string.download_failed, m) + "\n" + hint
+        hint != null -> hint
+        else -> stringResource(R.string.download_failed, m)
+    }
+}
+
 internal fun Context.openUri(uri: Uri, mime: String?) {
-    val i = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-    try { startActivity(i) } catch (_: Exception) {}
+    try { startActivity(FileAccess.viewIntent(this, uri, mime)) } catch (_: Exception) {}
 }
 
 internal fun Context.shareUri(uri: Uri, mime: String?) {
-    val send = Intent(Intent.ACTION_SEND).setType(mime ?: "*/*")
-        .putExtra(Intent.EXTRA_STREAM, uri)
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    try {
-        startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    } catch (_: Exception) {}
+    try { startActivity(FileAccess.shareChooser(this, uri, mime)) } catch (_: Exception) {}
 }
 
 internal fun Context.open(d: DownloadItem) {
     val uri = d.uri ?: return
     openUri(Uri.parse(uri), d.mime)
+}
+
+/** Asks before a large or batch download on mobile data: download now, wait for Wi-Fi, or cancel. */
+@Composable
+internal fun MobileDataDialog(vm: MainViewModel) {
+    val p = vm.pendingMobile ?: return
+    AlertDialog(
+        onDismissRequest = { vm.dismissMobile() },
+        title = { Text(stringResource(R.string.mobile_warn_title)) },
+        text = {
+            Text(
+                when {
+                    p.sizeBytes > 0L -> stringResource(R.string.mobile_warn_size, sizeText(p.sizeBytes, p.sizeExact))
+                    p.count > 1 -> stringResource(R.string.mobile_warn_batch, p.count)
+                    else -> stringResource(R.string.mobile_warn_generic)
+                }
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { vm.confirmMobile(1) }) { Text(stringResource(R.string.mobile_download_now)) }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { vm.confirmMobile(2) }) { Text(stringResource(R.string.mobile_wait_wifi)) }
+                TextButton(onClick = { vm.dismissMobile() }) { Text(stringResource(R.string.cancel)) }
+            }
+        }
+    )
 }

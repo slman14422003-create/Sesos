@@ -152,3 +152,70 @@
 - أضيف إذن ACCESS_NETWORK_STATE
 - لم يُجرَّب البناء. أرجح مواضع خطأ ترجمة: setViewportSizeToPhysicalDisplaySize في media3 1.4.1، وLocalLifecycleOwner من lifecycle.compose، ومقارنات compareBy في Engine.pickStream
 - إن بقي خطأ فيسبوك أرسل رسالة الخطأ الجديدة من النافذة، وجرّب فتح الرابط الأصلي لمعرفة هل الفيديو خاص أو يتطلب عضوية
+
+## مهمة: إصلاح تعليق التحميل الثاني من فيسبوك واستقرار التنزيلات
+
+### الأسباب الجذرية (من قراءة الكود)
+- عنصر التحميل لا يُسجَّل إلا داخل DownloadService.onStartCommand، وSharePopup يبحث عنه بمقارنة الطابع الزمني. أي فشل في بدء الخدمة (ForegroundServiceStartNotAllowedException كان يُبتلع بصمت) يترك الواجهة على "جارٍ بدء التحميل" للأبد
+- سباق إيقاف: آخر مهمة تنتهي فتستدعي stopSelf() دون معرّف، فتُقتل الخدمة وفيها المهمة الجديدة، وonDestroy يلغي النطاق فيبقى العنصر الثاني بلا تقدم
+- DownloadCenter.update كانت قراءة ثم كتابة غير ذرية: مهمتان متوازيتان تكتب إحداهما فوق الأخرى فتضيع حالة DONE أو ERROR
+- مهمة ملغاة بسبب إغلاق الخدمة كانت تُعتبر فشلًا ويُحذف ملفها المؤقت
+- SesosApp كان يحذف cacheDir/dl كله عند كل تشغيل فلا استئناف ممكن
+- حالة MainViewModel (popupStartedAt) لا تُصفَّر عند اختيار فيديو جديد من المتصفح
+
+### ما تم
+- Models: ErrorType وحقول جديدة في DownloadItem (started, attempt, hidden, removing, resumable ...)
+- DownloadCenter: تحديثات ذرية، تسجيل فوري مع منع التكرار، مهلة بدء 10 ثوانٍ، إخفاء المكتمل بعد 5 ثوانٍ مع بقاء السجل، إلغاء ثم تلاشي 600ms ثم إزالة وتراجع لمدة 3 ثوانٍ، استرجاع المقاطعة بعد إعادة التشغيل
+- DownloadService: register قبل startForegroundService، التقاط الاستثناءات وبدائل بدء الخدمة، stopSelfResult بدل stopSelf، منع تكرار المهمة، حلقة إعادة محاولة بتأخير أسي مع jitter، تنظيف الملف المؤقت فقط عند الانتهاء أو الإلغاء النهائي، التحقق من اكتمال الملف قبل DONE
+- DownloadErrors.kt: ErrorClassifier (شبكة، 403، مصادقة، رابط منتهٍ، صيغة غير مدعومة، تخزين) وRetryPolicy وExpiringUrl وIntegrity
+- ExtractionCache.kt: كاش بحسب الرابط 5 دقائق ودمج الطلبات المتزامنة، ويستعمله Engine.analyze
+- RangeProbe.kt: فحص دعم Range للروابط المباشرة، وEngine يضيف --continue
+- data/DownloadDb.kt (Room) وdata/DownloadPrefs.kt (DataStore): حفظ الحالات وعدّاد الاسترجاع وتوقيت التنظيف
+- TempCleaner.kt: تنظيف آمن لـ cacheDir/dl يحترم التنزيلات الحية والقابلة للاستئناف
+- MainViewModel: resetForNewVideo وcurrentDownloadId، وSharePopup يتتبع العنصر بالمعرّف مع زر Retry
+- إضافة المتصفح: webNavigation وأحداث التاريخ وفاصل 400ms لاكتشاف تغيّر الرابط دون إعادة تحميل
+- واجهة: إزالة زر إخفاء من الملغى والفاشل، وتلاشي 600ms، وSnackbar تراجع 3 ثوانٍ في AppShell
+- اللوغ بوسم SesosDL
+- اختبارات JVM في app/src/test (ErrorClassifier وRetryPolicy وExpiringUrl وExtractionCache وIntegrity وTempCleaner.decide)
+- build.gradle: KSP 2.0.21-1.0.28 وRoom 2.6.1 وDataStore 1.1.1
+
+### لم يُجرَّب
+- لا مترجم ولا SDK ولا شبكة في بيئة العمل: لم يُبنَ المشروع ولم تُشغَّل الاختبارات، والتحقق كان بمراجعة ساكنة وفحص توازن الأقواس
+- إن فشل البناء: أرسل لوج compileReleaseKotlin أو kspReleaseKotlin، وأرجح مصادر الخطأ توافق إصدار KSP مع كوتلن 2.0.21 وتواقيع Room
+
+### قائمة اختبار يدوي
+- تنزيلان متتاليان من فيسبوك بالمتصفح الداخلي: الثاني يظهر فيه تقدم خلال ثوانٍ
+- تنزيل ثانٍ فور انتهاء الأول بثوانٍ (سباق الإيقاف)
+- فتح التطبيق وبدء تنزيل وهو في الخلفية على أندرويد 12 وأعلى (يجب ظهور خطأ واضح مع Retry لا تعليق)
+- إلغاء: تلاشي 600ms ثم Snackbar تراجع 3 ثوانٍ، والتراجع يستأنف من الملف الجزئي
+- فصل الشبكة أثناء التنزيل: محاولات بتأخير متزايد ثم خطأ شبكة مع Retry
+- إغلاق التطبيق بالقوة أثناء التنزيل ثم فتحه: يُستأنف تلقائيًا (حتى 3 مرات)
+- فحص cacheDir/dl بعد كل حالة: لا يُحذف مجلد تنزيل نشط أو قابل للاستئناف
+- Logcat: tag:SesosDL
+
+## مهمة: تحسين المعاينة ومحرك التنزيل (إكمال)
+- كان الجزء الخلفي موجودًا (PreviewPolicy وNetworkMonitor وStorageGuard وDownloadScheduler وطابور Room وYtDlpUpdater) لكن الواجهة لم تُربط به، وMainViewModel.updateEngine كان يقارن Result بنص فيفشل
+- InlinePlayer: أضيفت مكتبة media3-exoplayer-dash:1.4.1 ودعم MPD، وDefaultBandwidthMeter مشترك مع ExoPlayer وEngine.targetHeight()، ومراقب QualityGovernor كل ثانية: HLS/DASH تتكيف تحت سقف جديد، والملف العادي يُبدَّل من info.previews بنفس الثانية بدون تحليل جديد
+- FormatList: اسم الدقة من Resolution.label بالأبعاد الفعلية، والحجم بجانبها: رقم عادي = مُبلَّغ من الموقع، ≈ = تقديري، وإن لم يوجد يُكتب غير معروف (لا تخمين). الحجم يمرّ إلى الطابور وفحص التخزين
+- تحذير بيانات الجوال (MobileDataDialog): حجم معروف ≥100MB أو دفعة من 3 عناصر، مع تنزيل الآن أو انتظار Wi-Fi. لا يظهر إن كان تنزيل Wi-Fi فقط مفعّلًا
+- DownloadRow: زر إيقاف مؤقت (إن كان الخادم يقبل الاستئناف) واستئناف، والنصوص انتقلت إلى strings
+- قوائم التشغيل من رابط: UrlUtils.isPlaylistUrl وYt.playlistFromUrl (flat) وHomeMode.PLAYLIST وui/PlaylistPicker.kt: صور وعناوين ومدد وخانات اختيار، تحديد الكل وإلغاؤه وتنزيل المحدد (MP3 أو فيديو حتى 720p أو 360p مع توفير البيانات). كل عنصر يدخل الطابور وحده فيحترم حد التزامن ويتخطى المكرر
+- الإعدادات: توفير البيانات وWi-Fi فقط والتزامن 1 إلى 4 (الافتراضي 2) وإصدار yt-dlp والنسخة السابقة والتحديث والرجوع والتحديث التلقائي (ui/SettingsCards.kt)
+- إصلاح: بحث Yt وقوائمه كانت خارج Engine.tracked فكان يمكن للمحدّث استبدال الملفات أثناءها
+- اختبارات جديدة: PreviewPolicyTest وResolutionAndSizeTest وStorageAndNetworkPolicyTest وYtDlpUpdaterTest وPlaylistUrlTest
+- لم يُجرَّب البناء ولا الاختبارات (لا يتوفر Gradle ولا كوتلن هنا)، والتحقق بمراجعة ساكنة. إن فشل compileReleaseKotlin أرسل اللوج
+
+## مهمة: تحسينات الأمان والإشعارات وإدارة الملفات (جزئية)
+- تم: LogRedactor.kt (تنظيف الكوكيز والتوكنز والمسارات من أي نص)، DLog.kt (تنظيف + منع d/i في الإصدارات غير القابلة للتصحيح + سجل داخلي للتقرير)، SecureBox.kt (تشفير AES-256-GCM بمفتاح Android Keystore) وربط DLog.init في SesosApp
+- لم يُربط بعد: SecureBox غير مستخدم في CookieStore، والكوكيز ما زالت نصًا صريحًا
+- المتبقي: الإشعارات، قائمة الانتظار، المشاركة/الحذف، الحافظة، تقرير الخطأ، تشفير الكوكيز والترحيل، R8، تعديل workflow
+- لم يُجرَّب البناء (لا يوجد Android SDK ولا مترجم Kotlin في بيئة العمل)
+
+## Task: encrypted sessions, notifications, file management (completion)
+- CookieStore: <site>.enc through SecureBox, legacy .txt migration, temporary cacheDir/ck copy for yt-dlp, shredded when idle
+- DownloadNotifier + NotificationActionReceiver, contextual POST_NOTIFICATIONS, FileAccess + FileProvider
+- Library delete approval flow, media details, queue UI (pauseAll/resumeAll/dismiss), ClipboardSuggester, ErrorReport
+- Release uses R8 by default (-Pminify=false to disable); CI runs tests, compares lib/ entries, uploads mapping.txt
+- DONE rows are no longer auto-hidden after 5 s; the queue shows them for 30 minutes
+- resourceConfigurations used instead of localeFilters (AGP 8.7.3)
+- Not built or tested locally (no Android SDK / Kotlin compiler)

@@ -4,11 +4,21 @@ import android.content.Context
 import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.WebSettings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 
 enum class Site(
     val id: String,
@@ -52,35 +62,231 @@ enum class Site(
 }
 
 object CookieStore {
+    private const val HEADER = "# Netscape HTTP Cookie File\n"
+    private const val SHRED_GRACE_MS = 5_000L
+
     private lateinit var dir: File
+    private lateinit var tmpDir: File
     private lateinit var appCtx: Context
     val sessions = MutableStateFlow<Set<String>>(emptySet())
+    /** True after unreadable sessions were removed; the UI shows a message once and resets it. */
+    val keyReset = MutableStateFlow(false)
+
+    private val lock = Any()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var flags: Set<Site>? = null
+    private val baseline = HashMap<Site, String>()
+    private val webDigest = HashMap<Site, String>()
+    private var lastIssued = 0L
+    private var shredJob: Job? = null
 
     fun init(ctx: Context) {
         appCtx = ctx.applicationContext
-        dir = File(appCtx.filesDir, "cookies").apply { mkdirs() }
-        refresh()
+        dir = File(appCtx.filesDir, "cookies")
+        tmpDir = File(appCtx.cacheDir, "ck")
+        scope.launch { load() }
     }
 
-    fun file(site: Site) = File(dir, "${site.id}.txt")
+    private fun enc(site: Site) = File(dir, "${site.id}.enc")
+    private fun legacy(site: Site) = File(dir, "${site.id}.txt")
+    private fun temp(site: Site) = File(tmpDir, "${site.id}.txt")
+    private fun aad(site: Site) = site.id.toByteArray()
 
-    fun refresh() {
-        sessions.value = Site.entries.filter { hasSession(it) }.map { it.id }.toSet()
+    private fun load(): Set<Site> = flags ?: synchronized(lock) {
+        flags ?: run {
+            dir.mkdirs()
+            tmpDir.listFiles()?.forEach { shred(it) }
+            Site.entries.forEach { migrate(it) }
+            val found = Site.entries.filter { s -> read(s)?.let { hasSessionText(s, it) } == true }.toSet()
+            publish(found)
+            found
+        }
     }
 
-    fun hasSession(site: Site): Boolean {
-        val f = file(site)
-        if (!f.exists()) return false
-        val text = f.readText()
-        return site.sessionCookies.any { text.contains("\t$it\t") }
+    private fun publish(set: Set<Site>) {
+        flags = set
+        sessions.value = set.map { it.id }.toSet()
     }
 
-    /** Reads the WebView session, writes a Netscape cookies.txt private to the app, then clears the WebView. */
+    private fun setFlag(site: Site, on: Boolean) {
+        val cur = flags ?: emptySet()
+        publish(if (on) cur + site else cur - site)
+    }
+
+    private fun migrate(site: Site) {
+        val old = legacy(site)
+        if (!old.exists()) return
+        try {
+            if (!enc(site).exists()) {
+                val text = old.readText()
+                if (hasSessionText(site, text)) {
+                    writeBlob(site, text)
+                    check(read(site) == text) { "verification failed" }
+                }
+            }
+        } catch (t: Throwable) {
+            DLog.w("cookie migration failed site=${site.id}: ${t.javaClass.simpleName}")
+            enc(site).delete()
+        } finally {
+            shred(old)
+        }
+    }
+
+    private fun writeBlob(site: Site, text: String) {
+        val blob = SecureBox.encrypt(text.toByteArray(), aad(site))
+        dir.mkdirs()
+        val tmp = File(dir, "${site.id}.enc.tmp")
+        FileOutputStream(tmp).use { it.write(blob); it.fd.sync() }
+        Files.move(tmp.toPath(), enc(site).toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    }
+
+    /** Decrypted cookies.txt text, kept in memory only. */
+    private fun read(site: Site): String? = synchronized(lock) {
+        val f = enc(site)
+        if (!f.exists()) return@synchronized null
+        try {
+            String(SecureBox.decrypt(f.readBytes(), aad(site)), Charsets.UTF_8)
+        } catch (e: SecureBox.KeyLostException) {
+            onKeyLost(site, e)
+            null
+        } catch (e: java.io.IOException) {
+            DLog.w("cookie read failed site=${site.id}")
+            null
+        }
+    }
+
+    private fun onKeyLost(site: Site, e: SecureBox.KeyLostException) {
+        DLog.w("stored session unreadable site=${site.id} keyBroken=${e.keyBroken}")
+        if (e.keyBroken) {
+            SecureBox.deleteKey()
+            dir.listFiles()?.filter { it.name.endsWith(".enc") }?.forEach { it.delete() }
+            baseline.clear()
+            webDigest.clear()
+            publish(emptySet())
+        } else {
+            enc(site).delete()
+            baseline.remove(site)
+            webDigest.remove(site)
+            setFlag(site, false)
+        }
+        keyReset.value = true
+    }
+
+    private fun hasSessionText(site: Site, text: String) = site.sessionCookies.any { text.contains("\t$it\t") }
+
+    /** Never stores a text without a session cookie. */
+    private fun store(site: Site, text: String): Boolean {
+        if (!hasSessionText(site, text)) return false
+        load()
+        return synchronized(lock) {
+            try {
+                writeBlob(site, text)
+                // a newer login wins over whatever a running yt-dlp writes back
+                baseline.remove(site)
+                temp(site).delete()
+                webDigest.remove(site)
+                setFlag(site, true)
+                true
+            } catch (t: Exception) {
+                DLog.e("cookie save failed site=${site.id}", t)
+                false
+            }
+        }
+    }
+
+    fun hasSession(site: Site): Boolean = site in load()
+
+    /** Plain temporary copy for yt-dlp --cookies; shredded once no yt-dlp process is running. */
+    fun cookiePath(site: Site): String? {
+        load()
+        return synchronized(lock) {
+            val f = temp(site)
+            if (!f.exists() || site !in baseline) {
+                val text = read(site) ?: return null
+                tmpDir.mkdirs()
+                f.writeText(text)
+                baseline[site] = digest(text)
+            }
+            lastIssued = System.currentTimeMillis()
+            scheduleShred()
+            f.absolutePath
+        }
+    }
+
+    private fun scheduleShred() {
+        if (shredJob?.isActive == true) return
+        shredJob = scope.launch {
+            while (true) {
+                delay(SHRED_GRACE_MS)
+                val finished = synchronized(lock) {
+                    if (Engine.ytBusy() || System.currentTimeMillis() - lastIssued < SHRED_GRACE_MS) false
+                    else { releaseTemps(); shredJob = null; true }
+                }
+                if (finished) break
+            }
+        }
+    }
+
+    private fun releaseTemps() {
+        for (site in Site.entries) {
+            val f = temp(site)
+            if (!f.exists()) continue
+            try {
+                val base = baseline[site]
+                if (base != null) {
+                    val text = f.readText()
+                    if (digest(text) != base && hasSessionText(site, text)) writeBlob(site, text)
+                }
+            } catch (t: Exception) {
+                DLog.w("cookie write-back failed site=${site.id}: ${t.javaClass.simpleName}")
+            }
+            shred(f)
+        }
+        baseline.clear()
+    }
+
+    private fun shred(f: File) {
+        try {
+            if (f.isFile) RandomAccessFile(f, "rw").use { r ->
+                r.write(ByteArray(r.length().toInt()))
+                r.fd.sync()
+            }
+        } catch (_: Exception) {
+        }
+        f.delete()
+    }
+
+    private fun digest(text: String): String =
+        MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    /** Value for an HTTP Cookie header, built in memory. */
+    fun cookieHeader(site: Site): String? {
+        load()
+        val text = read(site) ?: return null
+        return text.lines().filter { !it.startsWith("#") || it.startsWith("#HttpOnly_") }.mapNotNull { l ->
+            val c = l.removePrefix("#HttpOnly_").split('\t')
+            if (c.size >= 7) c[5] + "=" + c[6] else null
+        }.joinToString("; ").ifBlank { null }
+    }
+
+    /** Skips re-encrypting a browser session whose names and values did not change. */
+    private fun storeIfChanged(site: Site, text: String): Boolean {
+        val key = digest(text.lines().joinToString("\n") { l ->
+            val c = l.split('\t')
+            if (c.size >= 7) c[0] + c[5] + "=" + c[6] else l
+        })
+        synchronized(lock) { if (webDigest[site] == key && enc(site).exists()) return true }
+        if (!store(site, text)) return false
+        synchronized(lock) { webDigest[site] = key }
+        return true
+    }
+
+    /** Reads the WebView session, stores it encrypted, then optionally clears the WebView. */
     fun saveFromWebView(site: Site, webUa: String? = null, clearWeb: Boolean = true): Boolean {
         val cm = CookieManager.getInstance()
         cm.flush()
         val exp = System.currentTimeMillis() / 1000 + 365L * 24 * 3600
-        val sb = StringBuilder("# Netscape HTTP Cookie File\n")
+        val sb = StringBuilder(HEADER)
         val seen = HashSet<String>()
         for ((url, domain) in site.cookieUrls) {
             cm.getCookie(url)?.split(";")?.forEach { part ->
@@ -94,13 +300,10 @@ object CookieStore {
             }
         }
         // only overwrite the stored session when the browser really is logged in
-        if (site.sessionCookies.none { sb.contains("\t$it\t") }) return false
-        file(site).writeText(sb.toString())
+        if (!storeIfChanged(site, sb.toString())) return false
         // keep the same browser fingerprint when yt-dlp uses this session
-        appCtx.getSharedPreferences("sesos", Context.MODE_PRIVATE).edit()
-            .putString("ua", webUa ?: WebSettings.getDefaultUserAgent(appCtx)).apply()
+        saveUserAgent(webUa ?: WebSettings.getDefaultUserAgent(appCtx))
         if (clearWeb) cm.removeAllCookies(null)
-        refresh()
         return true
     }
 
@@ -114,11 +317,7 @@ object CookieStore {
         }
         val out = (if (kept.firstOrNull()?.startsWith("# Netscape") == true) kept else listOf("# Netscape HTTP Cookie File") + kept)
             .joinToString("\n") + "\n"
-        val f = file(site)
-        f.writeText(out)
-        if (!hasSession(site)) { f.delete(); refresh(); return false }
-        refresh()
-        return true
+        return store(site, out)
     }
 
     /** Accepts a Netscape cookies.txt text, or a plain Cookie header ("name=value; name2=value2"). */
@@ -156,16 +355,19 @@ object CookieStore {
                 if (i > 0) out.append("$domain\tTRUE\t/\tTRUE\t$exp\t${kv.substring(0, i)}\t${kv.substring(i + 1)}\n")
             }
         }
-        val f = file(site)
-        f.writeText(out.toString())
-        if (!hasSession(site)) { f.delete(); refresh(); return false }
-        refresh()
-        return true
+        return storeIfChanged(site, out.toString())
     }
 
     fun logout(site: Site) {
-        file(site).delete()
-        refresh()
+        load()
+        synchronized(lock) {
+            enc(site).delete()
+            legacy(site).delete()
+            baseline.remove(site)
+            webDigest.remove(site)
+            shred(temp(site))
+            setFlag(site, false)
+        }
     }
 
     fun saveUserAgent(ua: String) {
