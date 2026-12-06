@@ -49,11 +49,15 @@ internal fun DownloadSettingsCard() {
     val dataSaver by AppSettings.dataSaver.collectAsStateWithLifecycle()
     val wifiOnly by AppSettings.wifiOnly.collectAsStateWithLifecycle()
     val limit by AppSettings.maxConcurrent.collectAsStateWithLifecycle()
+    val compat by AppSettings.compatMode.collectAsStateWithLifecycle()
+    val autoConvert by AppSettings.autoConvert.collectAsStateWithLifecycle()
     SesosCard {
         Column(Modifier.padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
             Text(stringResource(R.string.downloads_section), style = MaterialTheme.typography.titleLarge)
             SwitchRow(stringResource(R.string.data_saver), stringResource(R.string.data_saver_note), dataSaver) { AppSettings.setDataSaver(it) }
             SwitchRow(stringResource(R.string.wifi_only), stringResource(R.string.wifi_only_note), wifiOnly) { AppSettings.setWifiOnly(it) }
+            SwitchRow(stringResource(R.string.compat_mode), stringResource(R.string.compat_mode_note), compat) { AppSettings.setCompat(it) }
+            SwitchRow(stringResource(R.string.auto_convert), stringResource(R.string.auto_convert_note), autoConvert) { AppSettings.setAutoConvert(it) }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
                     Text(stringResource(R.string.max_concurrent), style = MaterialTheme.typography.titleMedium)

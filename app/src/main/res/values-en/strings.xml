@@ -182,4 +182,10 @@
     <string name="clip_download">Download</string>
     <string name="copy_report">Copy error report</string>
     <string name="report_copied">Report copied</string>
+    <string name="err_hint_codec">This video codec is not supported on your device. It will retry automatically with compatible H.264.</string>
+    <string name="err_hint_convert">Merging or converting the file failed. It will retry automatically with compatible H.264.</string>
+    <string name="compat_mode">High compatibility (H.264 + AAC)</string>
+    <string name="compat_mode_note">Picks formats that play in the gallery on older devices and hides unsupported qualities</string>
+    <string name="auto_convert">Convert automatically when needed</string>
+    <string name="auto_convert_note">Unsupported video or audio codecs are converted before saving; this can take a while on slow devices</string>
 </resources>

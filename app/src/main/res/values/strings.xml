@@ -182,4 +182,10 @@
     <string name="clip_download">تنزيل</string>
     <string name="copy_report">نسخ تقرير الخطأ</string>
     <string name="report_copied">تم نسخ التقرير</string>
+    <string name="err_hint_codec">ترميز الفيديو غير مدعوم على جهازك. ستُعاد المحاولة تلقائيًا بصيغة H.264 المتوافقة.</string>
+    <string name="err_hint_convert">فشل دمج أو تحويل الملف. ستُعاد المحاولة تلقائيًا بصيغة H.264 المتوافقة.</string>
+    <string name="compat_mode">توافق عالٍ (H.264 + AAC)</string>
+    <string name="compat_mode_note">يختار صيغًا تعمل في المعرض على الأجهزة القديمة ويُخفي الجودات غير المدعومة</string>
+    <string name="auto_convert">تحويل تلقائي عند الحاجة</string>
+    <string name="auto_convert_note">إن كان ترميز الفيديو أو الصوت غير مدعوم يُحوَّل قبل الحفظ، وقد يستغرق وقتًا على الأجهزة البطيئة</string>
 </resources>

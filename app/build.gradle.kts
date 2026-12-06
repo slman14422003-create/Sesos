@@ -1,3 +1,5 @@
+import com.android.build.api.variant.FilterConfiguration
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -87,6 +89,17 @@ android {
         jvmTarget = "17"
         // GeckoView may be built with a newer Kotlin than 2.0.21
         freeCompilerArgs += "-Xskip-metadata-version-check"
+    }
+}
+
+// each ABI APK gets its own versionCode (armeabi-v7a 11, arm64-v8a 12) so builds of different ABIs never clash
+androidComponents {
+    onVariants { variant ->
+        variant.outputs.forEach { output ->
+            val abi = output.filters.find { it.filterType == FilterConfiguration.FilterType.ABI }?.identifier
+            val rank = when (abi) { "armeabi-v7a" -> 1; "arm64-v8a" -> 2; "x86" -> 3; "x86_64" -> 4; else -> 0 }
+            output.versionCode.set(10 + rank)
+        }
     }
 }
 

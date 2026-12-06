@@ -434,6 +434,8 @@ internal fun errorText(d: DownloadItem): String {
         ErrorType.AUTH -> R.string.err_hint_auth
         ErrorType.EXPIRED_URL -> R.string.err_hint_expired
         ErrorType.UNSUPPORTED -> R.string.err_hint_unsupported
+        ErrorType.CODEC_UNSUPPORTED -> R.string.err_hint_codec
+        ErrorType.CONVERT_FAILED -> R.string.err_hint_convert
         ErrorType.STORAGE -> R.string.err_hint_storage
         ErrorType.SERVICE_START -> R.string.err_hint_service
         ErrorType.STARTUP_TIMEOUT -> R.string.err_hint_timeout

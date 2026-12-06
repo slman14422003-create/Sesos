@@ -190,6 +190,11 @@ class DownloadService : Service() {
                     currentCoroutineContext().ensureActive()
                     if (DownloadCenter.stopRequested(id)) throw t
                     val type = ErrorClassifier.classify(t)
+                    if (type == ErrorType.CODEC_UNSUPPORTED || type == ErrorType.CONVERT_FAILED) {
+                        // retry once with H.264 + AAC only, from scratch (the earlier parts are another format)
+                        CodecPolicy.forceCompat(id)
+                        if (tmp.exists()) tmp.deleteRecursively()
+                    }
                     attempt++
                     val msg = Engine.friendly(t)
                     DLog.w("attempt $attempt failed id=$id type=$type msg=$msg", t)
@@ -208,8 +213,17 @@ class DownloadService : Service() {
 
             val done = files!!
             Integrity.verify(done, req.kind, info.directUrl, expected)
+            // a video the device cannot decode (AV1/VP9, Opus in mp4) is converted before it reaches the gallery
+            var lastSent = -1f
+            val ready = if (req.kind == Kind.VIDEO && AppSettings.autoConvert.value) {
+                done.map { f ->
+                    Transcoder.ensurePlayable(this@DownloadService, f, { DownloadCenter.stopRequested(id) }) { p ->
+                        if (p >= 1f || p - lastSent >= 0.01f) { lastSent = p; DownloadCenter.update(id) { it.copy(progress = p) } }
+                    }
+                }
+            } else done
             var last: Pair<android.net.Uri, String>? = null
-            for (f in done) last = MediaSaver.save(this@DownloadService, f, req.kind)
+            for (f in ready) last = MediaSaver.save(this@DownloadService, f, req.kind)
             DownloadCenter.done(id, last?.first?.toString(), last?.second)
             DLog.i("done id=$id files=${done.size}")
             tmp.deleteRecursively()

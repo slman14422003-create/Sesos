@@ -17,6 +17,8 @@ object AppSettings {
     private const val K_WIFI_ONLY = "wifi_only"
     private const val K_CONCURRENT = "max_concurrent"
     private const val K_AUTO_UPDATE = "ytdlp_auto_update"
+    private const val K_COMPAT = "compat_mode"
+    private const val K_AUTO_CONVERT = "auto_convert"
 
     @Volatile private var prefs: SharedPreferences? = null
 
@@ -24,11 +26,16 @@ object AppSettings {
     private val _wifiOnly = MutableStateFlow(false)
     private val _maxConcurrent = MutableStateFlow(DEFAULT_CONCURRENT)
     private val _autoUpdate = MutableStateFlow(true)
+    // high compatibility (H.264 + AAC only): on by default for 32-bit devices, which often cannot decode AV1/VP9
+    private val _compat = MutableStateFlow(false)
+    private val _autoConvert = MutableStateFlow(true)
 
     val dataSaver: StateFlow<Boolean> get() = _dataSaver
     val wifiOnly: StateFlow<Boolean> get() = _wifiOnly
     val maxConcurrent: StateFlow<Int> get() = _maxConcurrent
     val autoUpdateYtDlp: StateFlow<Boolean> get() = _autoUpdate
+    val compatMode: StateFlow<Boolean> get() = _compat
+    val autoConvert: StateFlow<Boolean> get() = _autoConvert
 
     fun init(ctx: Context) {
         if (prefs != null) return
@@ -38,6 +45,18 @@ object AppSettings {
         _wifiOnly.value = p.getBoolean(K_WIFI_ONLY, false)
         _maxConcurrent.value = p.getInt(K_CONCURRENT, DEFAULT_CONCURRENT).coerceIn(MIN_CONCURRENT, MAX_CONCURRENT)
         _autoUpdate.value = p.getBoolean(K_AUTO_UPDATE, true)
+        _compat.value = if (p.contains(K_COMPAT)) p.getBoolean(K_COMPAT, false) else CodecPolicy.isLegacyDevice()
+        _autoConvert.value = p.getBoolean(K_AUTO_CONVERT, true)
+    }
+
+    fun setCompat(on: Boolean) {
+        _compat.value = on
+        prefs?.edit()?.putBoolean(K_COMPAT, on)?.apply()
+    }
+
+    fun setAutoConvert(on: Boolean) {
+        _autoConvert.value = on
+        prefs?.edit()?.putBoolean(K_AUTO_CONVERT, on)?.apply()
     }
 
     fun setDataSaver(on: Boolean) {

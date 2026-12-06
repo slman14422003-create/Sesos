@@ -21,6 +21,8 @@ object ErrorClassifier {
     private val expired = Regex("http error 410|expired|link has expired|url signature|signature has|token has|403.{0,40}expire", RegexOption.IGNORE_CASE)
     private val forbidden = Regex("http error 403|403 forbidden|forbidden", RegexOption.IGNORE_CASE)
     private val unsupported = Regex("unsupported url|no video formats|requested format is not available|no video found|unable to extract|no output file|unknown format|invalid data found|unsupported|no suitable|no image url", RegexOption.IGNORE_CASE)
+    private val codec = Regex("codec not currently supported|unsupported codec|codec .{0,20}not supported|unknown encoder|encoder .{0,40}not found|decoder .{0,40}not found|could not find codec|error while decoding", RegexOption.IGNORE_CASE)
+    private val convert = Regex("postprocessing|conversion failed|could not write header|ffmpeg exited|moov atom|fixup|error (muxing|initializing output)", RegexOption.IGNORE_CASE)
     private val network = Regex("http error 5\\d\\d|http error 429|timed out|timeout|connection (reset|refused|aborted|closed)|unable to download|name or service not known|temporary failure|unreachable|incompleteread|unexpected end of stream|premature end|ssl|transporterror|network|broken pipe|connection lost|eof occurred|incomplete", RegexOption.IGNORE_CASE)
 
     fun classify(t: Throwable): ErrorType {
@@ -38,6 +40,8 @@ object ErrorClassifier {
                 it is UnknownHostException || it is SocketTimeoutException || it is ConnectException ||
                     it is NoRouteToHostException || it is SSLException || it is SocketException
             }) return ErrorType.NETWORK
+        if (codec.containsMatchIn(text)) return ErrorType.CODEC_UNSUPPORTED
+        if (convert.containsMatchIn(text)) return ErrorType.CONVERT_FAILED
         if (unsupported.containsMatchIn(text)) return ErrorType.UNSUPPORTED
         if (network.containsMatchIn(text)) return ErrorType.NETWORK
         if (chain.any { it is FileNotFoundException }) return ErrorType.STORAGE
@@ -55,6 +59,8 @@ object RetryPolicy {
         ErrorType.NETWORK -> MAX_ATTEMPTS
         ErrorType.HTTP_403, ErrorType.EXPIRED_URL -> 2
         ErrorType.UNKNOWN -> 2
+        // one retry, forced to H.264 + AAC (see CodecPolicy.forceCompat)
+        ErrorType.CODEC_UNSUPPORTED, ErrorType.CONVERT_FAILED -> 2
         else -> 0
     }
 
@@ -70,7 +76,8 @@ object RetryPolicy {
     }
 
     /** Only errors that a resume cannot fix drop the partial file; a storage error keeps it so Retry just re-saves. */
-    fun clearsPartial(type: ErrorType): Boolean = type == ErrorType.AUTH || type == ErrorType.UNSUPPORTED
+    fun clearsPartial(type: ErrorType): Boolean =
+        type == ErrorType.AUTH || type == ErrorType.UNSUPPORTED || type == ErrorType.CODEC_UNSUPPORTED || type == ErrorType.CONVERT_FAILED
 }
 
 object ExpiringUrl {

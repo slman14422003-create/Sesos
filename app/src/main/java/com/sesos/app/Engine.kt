@@ -498,15 +498,22 @@ object Engine {
         val fa = jo.optJSONArray("formats")
         var hasV = false; var hasA = false
         val hs = HashSet<Int>()
+        val hsAll = HashSet<Int>()
+        val compat = AppSettings.compatMode.value
         if (fa != null) for (i in 0 until fa.length()) {
             val f = fa.optJSONObject(i) ?: continue
             val vc = f.optString("vcodec", "none"); val ac = f.optString("acodec", "none")
-            if (vc.isNotEmpty() && vc != "none" && vc != "null") { hasV = true; val h = f.optInt("height", 0); if (h > 0) hs.add(h) }
+            if (vc.isNotEmpty() && vc != "none" && vc != "null") {
+                hasV = true
+                val h = f.optInt("height", 0)
+                if (h > 0) { hsAll.add(h); if (CodecPolicy.acceptsVideo(vc, compat)) hs.add(h) }
+            }
             if (ac.isNotEmpty() && ac != "none" && ac != "null") hasA = true
         }
         val thumb = jo.optString("thumbnail", "").takeIf { it.isNotBlank() && it != "null" }
         val duration = jo.optDouble("duration", 0.0).let { if (it.isNaN()) 0.0 else it }
-        val heights = hs.sortedDescending().take(6)
+        // qualities this device cannot decode are hidden, unless that would leave nothing
+        val heights = (if (hs.isNotEmpty()) hs else hsAll).sortedDescending().take(6)
         val previews = if (hasV) previewCandidates(jo) else emptyList()
         return MediaInfo(
             pageUrl = url,
@@ -526,7 +533,7 @@ object Engine {
 
     private class SzFmt(
         val h: Int, val w: Int, val v: Boolean, val a: Boolean, val ext: String, val tbr: Double,
-        val bytes: Long?, val exact: Boolean
+        val bytes: Long?, val exact: Boolean, val playable: Boolean = true
     )
 
     /** Size from what the site reports: a byte count (exact), an approximate count, or bitrate x duration (both estimates). */
@@ -552,13 +559,17 @@ object Engine {
             if (!v && !a) continue
             val sz = reportedSize(f, durationSec)
             val tbr = f.optDouble("tbr", 0.0).let { if (it.isNaN()) 0.0 else it }
-            val item = SzFmt(f.optInt("height", 0), f.optInt("width", 0), v, a, f.optString("ext", ""), tbr, sz?.first, sz?.second ?: false)
+            val item = SzFmt(
+                f.optInt("height", 0), f.optInt("width", 0), v, a, f.optString("ext", ""), tbr, sz?.first, sz?.second ?: false,
+                playable = !v || CodecPolicy.acceptsVideo(vc, AppSettings.compatMode.value)
+            )
             if (v) vids.add(item) else auds.add(item)
         }
         val audio = auds.maxWithOrNull(compareBy<SzFmt>({ if (it.ext == "m4a") 1 else 0 }, { it.tbr }))
         val audioBytes = audio?.bytes
+        val pool = vids.filter { it.playable }.ifEmpty { vids }
         return heights.map { h ->
-            val best = vids.filter { it.h == h }.maxWithOrNull(compareBy<SzFmt>({ if (it.ext == "mp4") 1 else 0 }, { it.tbr }))
+            val best = pool.filter { it.h == h }.maxWithOrNull(compareBy<SzFmt>({ if (it.ext == "mp4") 1 else 0 }, { it.tbr }))
             val vb = best?.bytes
             var size: Long? = null
             var exact = false
@@ -596,7 +607,10 @@ object Engine {
                 )
             )
         }
-        return PreviewSelector.candidates(all)
+        // the preview player must not get a codec this device cannot decode
+        val compat = AppSettings.compatMode.value
+        val playable = all.filter { !it.hasVideo || CodecPolicy.acceptsVideo(it.vcodec, compat) }
+        return PreviewSelector.candidates(if (playable.any { it.hasVideo }) playable else all)
     }
 
     private fun fallbackImage(url: String): MediaInfo? {
@@ -653,7 +667,7 @@ object Engine {
         while (attempt < clients.size) {
             if (DownloadCenter.stopRequested(id)) throw IllegalStateException("stopped")
             Site.forUrl(info.pageUrl)?.let { if (CookieStore.hasSession(it)) Throttle.awaitSlot() }
-            val req = buildRequest(info, kind, height, all, tmpDir, clients[attempt], infoFile)
+            val req = buildRequest(info, kind, height, all, tmpDir, clients[attempt], infoFile, CodecPolicy.useCompat(id))
             DLog.d("yt-dlp execute id=$id client=${clients[attempt]} savedInfo=${infoFile != null} resumeParts=${tmpDir.listFiles()?.count { it.name.contains(".part") } ?: 0}")
             try {
                 tracked {
@@ -692,7 +706,8 @@ object Engine {
     }
 
     private fun buildRequest(
-        info: MediaInfo, kind: Kind, height: Int?, all: Boolean, tmpDir: File, ytClient: String?, infoFile: File? = null
+        info: MediaInfo, kind: Kind, height: Int?, all: Boolean, tmpDir: File, ytClient: String?, infoFile: File? = null,
+        compat: Boolean = false
     ): YoutubeDLRequest {
         val req = when {
             infoFile != null -> YoutubeDLRequest(emptyList<String>())
@@ -721,10 +736,12 @@ object Engine {
         val name = if (all) "%(playlist_index)s - %(title).70s [%(id)s].%(ext)s" else "%(title).70s [%(id)s].%(ext)s"
         req.addOption("-o", File(tmpDir, name).absolutePath)
         if (kind == Kind.VIDEO) {
-            val h = height?.let { "[height<=$it]" } ?: ""
             val progressiveFirst = Site.forUrl(info.pageUrl) == Site.INSTAGRAM
-            val sel = if (info.directUrl != null) "b/best" else if (progressiveFirst) "b$h/bv*$h+ba/b" else "bv*$h[ext=mp4]+ba[ext=m4a]/bv*$h+ba/b$h/b"
+            val avoidAv1 = !CodecPolicy.deviceDecodes("video/av01")
+            val sel = CodecPolicy.videoSelector(height, info.directUrl != null, progressiveFirst, compat, avoidAv1)
             req.addOption("-f", sel)
+            // prefer H.264 / AAC among equal matches: plays everywhere, including old 32-bit phones
+            if (compat && info.directUrl == null) req.addOption("-S", "vcodec:h264,res,acodec:m4a")
             req.addOption("--merge-output-format", "mp4")
         } else {
             req.addOption("-f", "bestaudio/best")

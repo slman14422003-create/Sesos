@@ -219,3 +219,17 @@
 - DONE rows are no longer auto-hidden after 5 s; the queue shows them for 30 minutes
 - resourceConfigurations used instead of localeFilters (AGP 8.7.3)
 - Not built or tested locally (no Android SDK / Kotlin compiler)
+
+## إصلاح: ترميز غير مدعوم في المعرض على armv7 + فشل التحويل/الحفظ
+- السبب: اختيار الصيغة كان `bv*[ext=mp4]+ba[ext=m4a]/bv*+ba` فيلتقط AV1/VP9 (ext=mp4 لا يعني H.264) أو صوت Opus داخل mp4، والأجهزة 32-بت غالبًا بلا فك لها
+- CodecPolicy.kt (جديد): isLegacyDevice، deviceDecodes عبر MediaCodecList، acceptsVideo، videoSelector (نقي وقابل للاختبار)، forceCompat لكل تنزيل
+- وضع «توافق عالٍ» (AppSettings.compatMode، مفعّل افتراضيًا على 32-بت): -f يطلب avc1 + mp4a فقط مع -S vcodec:h264,res,acodec:m4a، وتُخفى الجودات غير المتوافقة من القائمة والمعاينة (يُتراجع للقائمة الكاملة إن لم يبق شيء)
+- غير 32-بت: يُتجنب AV1 فقط إن لم يكن للجهاز فاك له
+- Transcoder (في CodecPolicy.kt): بعد التنزيل يفحص الملف بـ MediaExtractor؛ صوت Opus/Vorbis في mp4 يُحوَّل إلى AAC مع نسخ الفيديو (سريع)، وفيديو بلا فاك يُحوَّل إلى H.264 (libx264 ثم mpeg4 احتياطًا، حد 720p) عبر ffmpeg المرفق. فشل التحويل يُبقي الملف الأصلي ويحفظه. التقدم يظهر بشريط التنزيل
+- أنواع أخطاء جديدة CODEC_UNSUPPORTED وCONVERT_FAILED برسائل واضحة، وتُعاد المحاولة مرة واحدة تلقائيًا بوضع التوافق من الصفر
+- إعدادان جديدان في بطاقة التنزيلات: توافق عالٍ، وتحويل تلقائي عند الحاجة
+- MediaSaver: يحذف صف MediaStore المعلّق إذا فشل النسخ، ويتحقق من openOutputStream، ومايم mp4/webm صريح
+- versionCode لكل ABI (armeabi-v7a=11، arm64-v8a=12) عبر androidComponents
+- اختبارات: CodecPolicyTest
+- لم يُنفَّذ: نسخة armv7 بدون Gecko (تحتاج product flavors وتقسيم المتصفح)
+- لم يُجرَّب البناء، ومسار ffmpeg (libffmpeg.so) وتوفر libx264 في مكتبة youtubedl-android لم يُتحقق منهما على جهاز

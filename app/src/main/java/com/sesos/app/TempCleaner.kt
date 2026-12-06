@@ -26,7 +26,7 @@ object TempCleaner {
         return when (rowStatus) {
             Status.DONE.name, Status.CANCELED.name -> Action.DELETE
             Status.ERROR.name -> when (rowError) {
-                ErrorType.AUTH.name, ErrorType.UNSUPPORTED.name -> Action.DELETE
+                ErrorType.AUTH.name, ErrorType.UNSUPPORTED.name, ErrorType.CODEC_UNSUPPORTED.name, ErrorType.CONVERT_FAILED.name -> Action.DELETE
                 else -> if (ageMs > RESUME_MAX_AGE_MS) Action.DELETE else Action.KEEP
             }
             else -> if (ageMs > RESUME_MAX_AGE_MS) Action.DELETE else Action.KEEP

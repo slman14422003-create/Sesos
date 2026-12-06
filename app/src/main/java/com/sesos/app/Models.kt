@@ -4,7 +4,7 @@ enum class Kind { VIDEO, AUDIO, IMAGE }
 enum class Status { RUNNING, DONE, ERROR, CANCELED, QUEUED, PAUSED }
 
 enum class ErrorType {
-    NONE, NETWORK, HTTP_403, AUTH, EXPIRED_URL, UNSUPPORTED, STORAGE, SERVICE_START, STARTUP_TIMEOUT, INTERRUPTED, UNKNOWN
+    NONE, NETWORK, HTTP_403, AUTH, EXPIRED_URL, UNSUPPORTED, CODEC_UNSUPPORTED, CONVERT_FAILED, STORAGE, SERVICE_START, STARTUP_TIMEOUT, INTERRUPTED, UNKNOWN
 }
 
 data class StreamSource(val video: String, val audio: String? = null, val hls: Boolean = false, val dash: Boolean = false)
