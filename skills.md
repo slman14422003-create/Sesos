@@ -262,3 +262,4 @@
 - التحويل: سقف 720p أو 480p إن لم يدعم الشريحة 720p، و-profile:v main -level 3.1 -r 30 مع libx264؛ سجل تحذير إن لم يوجد libffmpeg.so (الملف الأصلي يُحفظ حينها)
 - اختبار: TranscoderFormatTest
 - لم يُجرَّب شيء على جهاز: إن استمر العطل فالسبب الآخر المحتمل أن ffmpeg غير موجود/لا يعمل على الجهاز، وسطر DLog «convert needed» في تقرير الخطأ يوضح ذلك. أرسل لي التقرير
+- إصلاح بناء CI: HomeScreen كان ينقصه import androidx.compose.runtime.setValue (var editing by remember)
