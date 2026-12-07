@@ -113,18 +113,26 @@ object YtDlpUpdater {
         val roots = listOf(File(ctx.noBackupFilesDir, "youtubedl-android"), File(ctx.filesDir, "youtubedl-android"))
         for (root in roots) {
             if (!root.isDirectory) continue
-            val hit = root.walkTopDown().maxDepth(4)
-                .firstOrNull { it.isFile && it.name == "yt-dlp" && versionFromZip(it) != null }
+            val hit = root.walkTopDown().maxDepth(6)
+                .firstOrNull { it.isFile && (it.name == "yt-dlp" || it.name == "yt-dlp.zip" || it.name == "ytdlp.zip") && versionFromZip(it) != null }
             if (hit != null) return hit
         }
         return null
+    }
+
+    private fun libraryVersion(ctx: Context): String? = try {
+        val yd = com.yausername.youtubedl_android.YoutubeDL.getInstance()
+        yd.javaClass.getMethod("version", Context::class.java).invoke(yd, ctx) as? String
+    } catch (_: Throwable) {
+        null
     }
 
     private fun prevFile(target: File) = File(target.parentFile, "yt-dlp.prev")
 
     fun refreshVersions(ctx: Context) {
         val t = locate(ctx)
-        installed.value = t?.let { versionFromZip(it) }
+        // when the package file is not where we look (library layout differs), still show the version the library itself reports
+        installed.value = t?.let { versionFromZip(it) } ?: libraryVersion(ctx)
         previous.value = t?.let { versionFromZip(prevFile(it)) }
     }
 

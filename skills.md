@@ -263,3 +263,7 @@
 - اختبار: TranscoderFormatTest
 - لم يُجرَّب شيء على جهاز: إن استمر العطل فالسبب الآخر المحتمل أن ffmpeg غير موجود/لا يعمل على الجهاز، وسطر DLog «convert needed» في تقرير الخطأ يوضح ذلك. أرسل لي التقرير
 - إصلاح بناء CI: HomeScreen كان ينقصه import androidx.compose.runtime.setValue (var editing by remember)
+
+## إصلاح: «yt-dlp version: unknown» في بطاقة المحرك (arm64)
+- YtDlpUpdater.locate يبحث الآن حتى عمق 6 وبأسماء yt-dlp وyt-dlp.zip وytdlp.zip؛ وإن لم يجده تُعرض نسخة المكتبة نفسها (YoutubeDL.version عبر reflection كي لا ينكسر البناء)
+- لم يُجرَّب على جهاز. إن بقي «unknown» أو قال التحديث «الملفات غير موجودة» فتخطيط ملفات المكتبة 0.18.1 مختلف عن المتوقع وأحتاج مسار الملفات (ls لـ noBackupFilesDir/youtubedl-android)
