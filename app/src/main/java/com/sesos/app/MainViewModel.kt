@@ -187,7 +187,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         YtDlpUpdater.Outcome.OFFLINE -> str(R.string.engine_offline)
         YtDlpUpdater.Outcome.VERIFY_FAILED -> str(R.string.engine_verify_failed)
         YtDlpUpdater.Outcome.ROLLED_BACK_AFTER_FAILURE -> str(R.string.engine_rolled_back_after_failure)
-        YtDlpUpdater.Outcome.UNSUPPORTED_LAYOUT -> str(R.string.engine_unsupported)
+        YtDlpUpdater.Outcome.UNSUPPORTED_LAYOUT -> str(R.string.engine_unsupported) + (r.detail?.takeIf { it.isNotBlank() }?.let { " [" + it.take(220) + "]" } ?: "")
         YtDlpUpdater.Outcome.RESTORED_PREVIOUS -> str(R.string.engine_restored, r.version ?: "")
         YtDlpUpdater.Outcome.NO_PREVIOUS -> str(R.string.engine_no_previous)
         YtDlpUpdater.Outcome.ERROR -> str(R.string.update_failed, (r.detail ?: "").take(120))

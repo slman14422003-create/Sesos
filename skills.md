@@ -267,3 +267,14 @@
 ## إصلاح: «yt-dlp version: unknown» في بطاقة المحرك (arm64)
 - YtDlpUpdater.locate يبحث الآن حتى عمق 6 وبأسماء yt-dlp وyt-dlp.zip وytdlp.zip؛ وإن لم يجده تُعرض نسخة المكتبة نفسها (YoutubeDL.version عبر reflection كي لا ينكسر البناء)
 - لم يُجرَّب على جهاز. إن بقي «unknown» أو قال التحديث «الملفات غير موجودة» فتخطيط ملفات المكتبة 0.18.1 مختلف عن المتوقع وأحتاج مسار الملفات (ls لـ noBackupFilesDir/youtubedl-android)
+
+## إصلاح: «The yt-dlp files were not found in this app build» عند تحديث المحرك (arm64)
+- السبب: YtDlpUpdater.locate كان يبحث فقط عن ملف باسم yt-dlp أو yt-dlp.zip أو ytdlp.zip داخل مجلدين ثابتين، فإن اختلف تخطيط ملفات المكتبة على الجهاز عاد null وظهرت الرسالة (Outcome.UNSUPPORTED_LAYOUT)
+- locate الآن: يقرأ بالانعكاس كل حقول File في YoutubeDL (مجلداتها ومسار الحزمة) ويضيفها لمجلدات البحث، ثم noBackupFilesDir وfilesDir حتى عمق 8، ويقبل أي اسم ملف يحوي حزمة yt-dlp كاملة (zipapp) أو مجلد مفكوك فيه __main__.py وyt_dlp/version.py، ويفضّل الاسم yt-dlp ثم ما يحوي ytdlp
+- دعم تخطيط المجلد المفكوك في التحديث والرجوع: نسخة احتياطية name.prev، تثبيت بفك آمن (حماية zip-slip) في name.unz ثم استبدال، والتراجع عند فشل الاختبار
+- إن بقي الفشل: الرسالة تعرض الآن بين قوسين مربعين قائمة مختصرة بما تحتويه مجلدات المكتبة (diagnose) وهي في سجل SesosDL، أرسلها لي لأحدد المسار الفعلي
+- اختبار جديد: readsAnUnpackedPackageDirectory
+- ملفات معدّلة: YtDlpUpdater.kt وMainViewModel.kt (describe) وYtDlpUpdaterTest.kt
+- لم يُجرَّب البناء ولا الاختبارات (لا Gradle ولا مترجم كوتلن هنا): التحقق بمراجعة ساكنة. إن فشل compileReleaseKotlin أرسل اللوج
+- ملاحظة: إن ظهر في القائمة أن الحزمة موجودة فقط في nativeLibraryDir (للقراءة فقط) فالتحديث اليدوي مستحيل هناك وسنحتاج إلى مسار آخر
+

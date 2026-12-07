@@ -68,4 +68,18 @@ class YtDlpUpdaterTest {
         assertFalse(YtDlpUpdater.isAllowedHost(URL("https://github.com.evil.com/a")))
         assertFalse(YtDlpUpdater.isAllowedHost(URL("https://evil.com/github.com")))
     }
+
+    @Test fun readsAnUnpackedPackageDirectory() {
+        val d = java.nio.file.Files.createTempDirectory("ytdir").toFile()
+        d.deleteOnExit()
+        File(d, "yt_dlp").mkdirs()
+        File(d, "__main__.py").writeText("print(1)")
+        File(d, "yt_dlp/__init__.py").writeText("x=1")
+        assertNull(YtDlpUpdater.versionFromDir(d))
+        File(d, "yt_dlp/version.py").writeText("__version__ = '2026.11.23'\n")
+        assertEquals("2026.11.23", YtDlpUpdater.versionFromDir(d))
+        assertEquals("2026.11.23", YtDlpUpdater.versionOf(d))
+        assertNull(YtDlpUpdater.versionOf(File(d, "missing")))
+        d.deleteRecursively()
+    }
 }

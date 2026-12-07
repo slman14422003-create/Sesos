@@ -108,16 +108,96 @@ object YtDlpUpdater {
 
     // ---------- locating files ----------
 
-    /** The installed yt-dlp package inside the library's private folder; null when the layout is not recognised. */
-    fun locate(ctx: Context): File? {
-        val roots = listOf(File(ctx.noBackupFilesDir, "youtubedl-android"), File(ctx.filesDir, "youtubedl-android"))
-        for (root in roots) {
-            if (!root.isDirectory) continue
-            val hit = root.walkTopDown().maxDepth(6)
-                .firstOrNull { it.isFile && (it.name == "yt-dlp" || it.name == "yt-dlp.zip" || it.name == "ytdlp.zip") && versionFromZip(it) != null }
-            if (hit != null) return hit
+    fun versionFromDir(d: File): String? {
+        if (!d.isDirectory) return null
+        if (!File(d, "__main__.py").isFile || !File(d, "yt_dlp/__init__.py").isFile) return null
+        val v = File(d, "yt_dlp/version.py")
+        if (!v.isFile) return null
+        return try { versionFromSource(v.readText(Charsets.UTF_8)) } catch (_: Throwable) { null }
+    }
+
+    /** Version of a package that is either a zipapp file or an unpacked directory. */
+    fun versionOf(f: File): String? = if (f.isDirectory) versionFromDir(f) else versionFromZip(f)
+
+    private val skipSuffixes = listOf(".prev", ".new", ".cur", ".tmp", ".bak", ".unz")
+
+    /** Every File the library keeps in its fields (its folders and package paths), whatever they are called. */
+    private fun libraryFiles(): List<File> {
+        val out = ArrayList<File>()
+        try {
+            val yd = com.yausername.youtubedl_android.YoutubeDL.getInstance()
+            var c: Class<*>? = yd.javaClass
+            while (c != null && c != Any::class.java) {
+                for (f in c.declaredFields) {
+                    try {
+                        f.isAccessible = true
+                        val v = f.get(yd)
+                        if (v is File) out.add(v)
+                    } catch (_: Throwable) {}
+                }
+                c = c.superclass
+            }
+        } catch (_: Throwable) {}
+        return out
+    }
+
+    private fun searchRoots(ctx: Context): List<File> {
+        val roots = ArrayList<File>()
+        for (f in libraryFiles()) {
+            roots.add(f)
+            f.parentFile?.let { roots.add(it) }
         }
-        return null
+        roots.add(File(ctx.noBackupFilesDir, "youtubedl-android"))
+        roots.add(File(ctx.filesDir, "youtubedl-android"))
+        roots.add(ctx.noBackupFilesDir)
+        roots.add(ctx.filesDir)
+        return roots.filter { it.exists() }.distinctBy { it.absolutePath }
+    }
+
+    private fun rank(f: File): Int {
+        val n = f.name.lowercase()
+        return when {
+            n == "yt-dlp" -> 0
+            n.contains("yt-dlp") || n.contains("ytdlp") || n.contains("yt_dlp") -> 1
+            else -> 2
+        }
+    }
+
+    /** The installed yt-dlp package inside the app's private folders (zipapp file or unpacked directory); null when none is found. */
+    fun locate(ctx: Context): File? {
+        val hits = ArrayList<File>()
+        for (root in searchRoots(ctx)) {
+            val seq = if (root.isDirectory) root.walkTopDown().maxDepth(8) else sequenceOf(root)
+            for (f in seq) {
+                if (skipSuffixes.any { suf -> f.name.endsWith(suf) }) continue
+                if (f.isDirectory) {
+                    if (versionFromDir(f) != null) hits.add(f)
+                } else if (f.isFile && f.length() in MIN_BYTES..(MAX_BYTES * 2)) {
+                    if (versionFromZip(f) != null) hits.add(f)
+                }
+            }
+            if (hits.isNotEmpty()) break
+        }
+        return hits.distinctBy { it.absolutePath }.minWithOrNull(compareBy<File>({ rank(it) }, { it.absolutePath.length }))
+    }
+
+    /** Short description of what the library keeps on disk, shown when the package cannot be located. */
+    fun diagnose(ctx: Context): String {
+        val lines = ArrayList<String>()
+        val base = ctx.applicationInfo.dataDir
+        for (root in listOf(ctx.noBackupFilesDir, ctx.filesDir)) {
+            if (!root.isDirectory) continue
+            for (f in root.walkTopDown().maxDepth(6)) {
+                val n = f.path.lowercase()
+                if (n.contains("ytdl") || n.contains("yt-dlp") || n.contains("yt_dlp") || n.contains("python")) {
+                    lines.add(f.path.removePrefix(base) + (if (f.isFile) ":" + f.length() else "/"))
+                    if (lines.size >= 12) break
+                }
+            }
+        }
+        val nat = try { File(ctx.applicationInfo.nativeLibraryDir).list()?.filter { it.contains("ytdlp") || it.contains("python") } } catch (_: Throwable) { null }
+        if (!nat.isNullOrEmpty()) lines.add("native:" + nat.joinToString(","))
+        return lines.joinToString(" | ").take(400).ifEmpty { "no files" }
     }
 
     private fun libraryVersion(ctx: Context): String? = try {
@@ -127,13 +207,13 @@ object YtDlpUpdater {
         null
     }
 
-    private fun prevFile(target: File) = File(target.parentFile, "yt-dlp.prev")
+    private fun prevFile(target: File) = File(target.parentFile, target.name + ".prev")
 
     fun refreshVersions(ctx: Context) {
         val t = locate(ctx)
         // when the package file is not where we look (library layout differs), still show the version the library itself reports
-        installed.value = t?.let { versionFromZip(it) } ?: libraryVersion(ctx)
-        previous.value = t?.let { versionFromZip(prevFile(it)) }
+        installed.value = t?.let { versionOf(it) } ?: libraryVersion(ctx)
+        previous.value = t?.let { versionOf(prevFile(it)) }
     }
 
     // ---------- network ----------
@@ -195,6 +275,50 @@ object YtDlpUpdater {
         atomicReplace(tmp, dst)
     }
 
+    private fun copyPkg(src: File, dst: File) {
+        if (src.isDirectory) {
+            dst.deleteRecursively()
+            src.copyRecursively(dst, overwrite = true)
+        } else {
+            copyDurable(src, dst)
+        }
+    }
+
+    private fun unzipSafe(zip: File, dest: File) {
+        val root = dest.canonicalPath + File.separator
+        ZipFile(zip).use { z ->
+            for (e in z.entries()) {
+                val out = File(dest, e.name)
+                if (!out.canonicalPath.startsWith(root)) throw IllegalStateException("bad entry")
+                if (e.isDirectory) { out.mkdirs(); continue }
+                out.parentFile?.mkdirs()
+                z.getInputStream(e).use { i -> FileOutputStream(out).use { o -> i.copyTo(o, 64 * 1024) } }
+            }
+        }
+    }
+
+    /** Puts the verified package in place of [target] (file or directory); false when the copy does not verify. */
+    private fun installStaged(staged: File, target: File, expected: String): Boolean {
+        if (!target.isDirectory) {
+            val fresh = File(target.parentFile, target.name + ".new")
+            copyDurable(staged, fresh)
+            if (sha256(fresh) != expected) { fresh.delete(); return false }
+            atomicReplace(fresh, target)
+            return true
+        }
+        val tmp = File(target.parentFile, target.name + ".unz")
+        tmp.deleteRecursively()
+        tmp.mkdirs()
+        unzipSafe(staged, tmp)
+        if (versionFromDir(tmp) == null) { tmp.deleteRecursively(); return false }
+        target.deleteRecursively()
+        if (!tmp.renameTo(target)) {
+            tmp.copyRecursively(target, overwrite = true)
+            tmp.deleteRecursively()
+        }
+        return true
+    }
+
     // ---------- update / rollback ----------
 
     /**
@@ -202,8 +326,8 @@ object YtDlpUpdater {
      * Nothing here starts a yt-dlp process on its own, and the caller holds the engine's update lock.
      */
     suspend fun update(ctx: Context, smokeTest: suspend () -> String): Result {
-        val target = locate(ctx) ?: return Result(Outcome.UNSUPPORTED_LAYOUT, detail = "yt-dlp package not found")
-        val current = versionFromZip(target)
+        val target = locate(ctx) ?: return Result(Outcome.UNSUPPORTED_LAYOUT, detail = diagnose(ctx).also { DLog.w("yt-dlp package not found: $it") })
+        val current = versionOf(target)
         val stage = File(ctx.cacheDir, "ytdlp-update").apply { deleteRecursively(); mkdirs() }
         try {
             val release = try {
@@ -242,18 +366,18 @@ object YtDlpUpdater {
             if (stagedVersion != tag) return Result(Outcome.VERIFY_FAILED, detail = "version $stagedVersion does not match release $tag")
 
             // keep the working copy, install next to it, then prove the new one runs
-            val dir = target.parentFile ?: return Result(Outcome.UNSUPPORTED_LAYOUT)
+            if (target.parentFile == null) return Result(Outcome.UNSUPPORTED_LAYOUT)
             val prev = prevFile(target)
-            copyDurable(target, prev)
-            val fresh = File(dir, "yt-dlp.new")
-            copyDurable(staged, fresh)
-            if (sha256(fresh) != expected) { fresh.delete(); return Result(Outcome.VERIFY_FAILED, detail = "copy verification failed") }
-            atomicReplace(fresh, target)
+            copyPkg(target, prev)
+            if (!installStaged(staged, target, expected)) {
+                copyPkg(prev, target)
+                return Result(Outcome.VERIFY_FAILED, detail = "copy verification failed")
+            }
 
             val ran = try { smokeTest().trim() } catch (t: Throwable) { null }
             if (ran == null || ran != stagedVersion) {
                 DLog.w("yt-dlp $stagedVersion failed its smoke test (ran=$ran), rolling back")
-                copyDurable(prev, target)
+                copyPkg(prev, target)
                 val back = try { smokeTest().trim() } catch (_: Throwable) { null }
                 refreshVersions(ctx)
                 return Result(
@@ -275,27 +399,27 @@ object YtDlpUpdater {
 
     /** Swaps the installed package with the kept previous one (a second call swaps back). */
     suspend fun rollback(ctx: Context, smokeTest: suspend () -> String): Result {
-        val target = locate(ctx) ?: return Result(Outcome.UNSUPPORTED_LAYOUT)
+        val target = locate(ctx) ?: return Result(Outcome.UNSUPPORTED_LAYOUT, detail = diagnose(ctx))
         val prev = prevFile(target)
-        val prevVersion = versionFromZip(prev) ?: return Result(Outcome.NO_PREVIOUS)
-        val cur = File(target.parentFile, "yt-dlp.cur")
+        val prevVersion = versionOf(prev) ?: return Result(Outcome.NO_PREVIOUS)
+        val cur = File(target.parentFile, target.name + ".cur")
         return try {
-            copyDurable(target, cur)
-            copyDurable(prev, target)
+            copyPkg(target, cur)
+            copyPkg(prev, target)
             val ran = try { smokeTest().trim() } catch (_: Throwable) { null }
             if (ran == null || ran != prevVersion) {
-                copyDurable(cur, target)
-                cur.delete()
+                copyPkg(cur, target)
+                cur.deleteRecursively()
                 refreshVersions(ctx)
                 Result(Outcome.ERROR, detail = "previous version did not start")
             } else {
                 // the version we left becomes the new "previous"
-                atomicReplace(cur, prev)
+                if (prev.isDirectory) { prev.deleteRecursively(); cur.renameTo(prev) } else atomicReplace(cur, prev)
                 refreshVersions(ctx)
                 Result(Outcome.RESTORED_PREVIOUS, prevVersion)
             }
         } catch (t: Throwable) {
-            cur.delete()
+            cur.deleteRecursively()
             refreshVersions(ctx)
             Result(Outcome.ERROR, detail = t.message ?: t.javaClass.simpleName)
         }
