@@ -78,12 +78,30 @@ object YtDlpUpdater {
         if (!f.isFile || f.length() < MIN_BYTES) return null
         return try {
             ZipFile(f).use { z ->
-                if (z.getEntry("__main__.py") == null || z.getEntry("yt_dlp/__init__.py") == null) return null
-                val v = z.getEntry("yt_dlp/version.py") ?: return null
+                var hasMain = false
+                var ver: java.util.zip.ZipEntry? = null
+                for (e in z.entries()) {
+                    val n = e.name
+                    if (n == "__main__.py" || n.endsWith("/__main__.py")) hasMain = true
+                    if (n == "yt_dlp/version.py" || (ver == null && n.endsWith("/yt_dlp/version.py"))) ver = e
+                }
+                if (!hasMain) return null
+                val v = ver ?: return null
                 val text = z.getInputStream(v).use { String(it.readBytes(), Charsets.UTF_8) }
                 versionFromSource(text)
             }
         } catch (_: Throwable) { null }
+    }
+
+    /** Why a file is not accepted as a yt-dlp package: entry count and first names, or the error. */
+    fun describeZip(f: File): String = try {
+        ZipFile(f).use { z ->
+            val names = z.entries().asSequence().map { it.name }.toList()
+            "zip n=" + names.size + " " + names.take(6).joinToString(",")
+        }
+    } catch (t: Throwable) {
+        val head = try { f.inputStream().use { i -> ByteArray(8).also { i.read(it) }.joinToString("") { b -> "%02x".format(b) } } } catch (_: Throwable) { "?" }
+        t.javaClass.simpleName + " head=" + head
     }
 
     fun sha256(f: File): String {
@@ -178,6 +196,16 @@ object YtDlpUpdater {
             }
             if (hits.isNotEmpty()) break
         }
+        if (hits.isEmpty()) {
+            // the package is where the library keeps it but its layout is not what we expect: accept it by name and size,
+            // the update still proves itself with a smoke test and rolls back on failure
+            for (root in searchRoots(ctx)) {
+                if (!root.isDirectory) continue
+                val hit = root.walkTopDown().maxDepth(8)
+                    .firstOrNull { f -> f.isFile && f.name == "yt-dlp" && f.length() >= MIN_BYTES && f.parentFile?.name == "yt-dlp" }
+                if (hit != null) { hits.add(hit); break }
+            }
+        }
         return hits.distinctBy { it.absolutePath }.minWithOrNull(compareBy<File>({ rank(it) }, { it.absolutePath.length }))
     }
 
@@ -198,6 +226,10 @@ object YtDlpUpdater {
                 .map { f -> f.path.removePrefix(base).removePrefix("/") + (if (f.isFile) ":" + f.length() else "/") }
                 .take(30).toList()
             parts.add(names.joinToString(","))
+        }
+        for (root in listOf(File(ctx.noBackupFilesDir, "youtubedl-android"), File(ctx.filesDir, "youtubedl-android"))) {
+            if (!root.isDirectory) continue
+            root.walkTopDown().maxDepth(4).firstOrNull { f -> f.isFile && f.name == "yt-dlp" }?.let { parts.add(describeZip(it)) }
         }
         return parts.joinToString(" | ").take(700)
     }
