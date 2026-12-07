@@ -183,21 +183,23 @@ object YtDlpUpdater {
 
     /** Short description of what the library keeps on disk, shown when the package cannot be located. */
     fun diagnose(ctx: Context): String {
-        val lines = ArrayList<String>()
+        val parts = ArrayList<String>()
+        val nat = try {
+            File(ctx.applicationInfo.nativeLibraryDir).list()
+                ?.filter { n -> n.contains("yt") || n.contains("dlp") || n.contains("python") || n.contains("ffmpeg") || n.contains("zip") }
+                ?.sorted()
+        } catch (_: Throwable) { null }
+        parts.add("native=" + (nat?.joinToString(",") ?: "none"))
         val base = ctx.applicationInfo.dataDir
-        for (root in listOf(ctx.noBackupFilesDir, ctx.filesDir)) {
+        for (root in listOf(File(ctx.noBackupFilesDir, "youtubedl-android"), File(ctx.filesDir, "youtubedl-android"))) {
             if (!root.isDirectory) continue
-            for (f in root.walkTopDown().maxDepth(6)) {
-                val n = f.path.lowercase()
-                if (n.contains("ytdl") || n.contains("yt-dlp") || n.contains("yt_dlp") || n.contains("python")) {
-                    lines.add(f.path.removePrefix(base) + (if (f.isFile) ":" + f.length() else "/"))
-                    if (lines.size >= 12) break
-                }
-            }
+            val names = root.walkTopDown().maxDepth(3)
+                .filter { f -> f != root && !f.path.contains("/python/usr") }
+                .map { f -> f.path.removePrefix(base).removePrefix("/") + (if (f.isFile) ":" + f.length() else "/") }
+                .take(30).toList()
+            parts.add(names.joinToString(","))
         }
-        val nat = try { File(ctx.applicationInfo.nativeLibraryDir).list()?.filter { it.contains("ytdlp") || it.contains("python") } } catch (_: Throwable) { null }
-        if (!nat.isNullOrEmpty()) lines.add("native:" + nat.joinToString(","))
-        return lines.joinToString(" | ").take(400).ifEmpty { "no files" }
+        return parts.joinToString(" | ").take(700)
     }
 
     private fun libraryVersion(ctx: Context): String? = try {

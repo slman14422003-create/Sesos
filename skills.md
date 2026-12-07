@@ -277,4 +277,6 @@
 - ملفات معدّلة: YtDlpUpdater.kt وMainViewModel.kt (describe) وYtDlpUpdaterTest.kt
 - لم يُجرَّب البناء ولا الاختبارات (لا Gradle ولا مترجم كوتلن هنا): التحقق بمراجعة ساكنة. إن فشل compileReleaseKotlin أرسل اللوج
 - ملاحظة: إن ظهر في القائمة أن الحزمة موجودة فقط في nativeLibraryDir (للقراءة فقط) فالتحديث اليدوي مستحيل هناك وسنحتاج إلى مسار آخر
+- تشخيص أول من الجهاز: لا يوجد غير packages/python داخل no_backup/youtubedl-android، والقائمة قُصّت عند 220 حرفًا فلم يظهر مكان yt-dlp
+- تعديل: diagnose يعرض ملفات nativeLibraryDir أولًا ثم مجلدات المكتبة حتى عمق 3 بدون مجلد python/usr، والرسالة تعرض حتى 700 حرف
 
