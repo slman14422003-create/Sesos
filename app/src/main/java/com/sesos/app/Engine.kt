@@ -512,8 +512,11 @@ object Engine {
         }
         val thumb = jo.optString("thumbnail", "").takeIf { it.isNotBlank() && it != "null" }
         val duration = jo.optDouble("duration", 0.0).let { if (it.isNaN()) 0.0 else it }
-        // qualities this device cannot decode are hidden, unless that would leave nothing
-        val heights = (if (hs.isNotEmpty()) hs else hsAll).sortedDescending().take(6)
+        // high compatibility hides every quality without an H.264 variant (unless that would leave nothing);
+        // otherwise all qualities are listed and the ones this device cannot decode carry a "may need conversion" flag
+        val shown = if (compat) (if (hs.isNotEmpty()) hs else hsAll) else hsAll
+        val heights = shown.sortedDescending().take(6)
+        val compatHidden = compat && hs.isNotEmpty() && hsAll.any { it !in hs }
         val previews = if (hasV) previewCandidates(jo) else emptyList()
         return MediaInfo(
             pageUrl = url,
@@ -527,13 +530,14 @@ object Engine {
             imageUrl = if (!hasV && !hasA) thumb else null,
             stream = if (hasV) PreviewSelector.choose(previews, targetHeight())?.stream else null,
             options = if (hasV) buildOptions(jo, heights, duration) else emptyList(),
-            previews = previews
+            previews = previews,
+            compatHidden = compatHidden
         )
     }
 
     private class SzFmt(
         val h: Int, val w: Int, val v: Boolean, val a: Boolean, val ext: String, val tbr: Double,
-        val bytes: Long?, val exact: Boolean, val playable: Boolean = true
+        val bytes: Long?, val exact: Boolean, val playable: Boolean = true, val vcodec: String = ""
     )
 
     /** Size from what the site reports: a byte count (exact), an approximate count, or bitrate x duration (both estimates). */
@@ -561,15 +565,18 @@ object Engine {
             val tbr = f.optDouble("tbr", 0.0).let { if (it.isNaN()) 0.0 else it }
             val item = SzFmt(
                 f.optInt("height", 0), f.optInt("width", 0), v, a, f.optString("ext", ""), tbr, sz?.first, sz?.second ?: false,
-                playable = !v || CodecPolicy.acceptsVideo(vc, AppSettings.compatMode.value)
+                playable = !v || CodecPolicy.acceptsVideo(vc, AppSettings.compatMode.value),
+                vcodec = vc
             )
             if (v) vids.add(item) else auds.add(item)
         }
         val audio = auds.maxWithOrNull(compareBy<SzFmt>({ if (it.ext == "m4a") 1 else 0 }, { it.tbr }))
         val audioBytes = audio?.bytes
-        val pool = vids.filter { it.playable }.ifEmpty { vids }
         return heights.map { h ->
-            val best = pool.filter { it.h == h }.maxWithOrNull(compareBy<SzFmt>({ if (it.ext == "mp4") 1 else 0 }, { it.tbr }))
+            // per row: prefer a variant this device plays; only when a height has none is a convertible one used
+            val atH = vids.filter { it.h == h }
+            val best = (atH.filter { it.playable }.ifEmpty { atH })
+                .maxWithOrNull(compareBy<SzFmt>({ if (it.ext == "mp4") 1 else 0 }, { it.tbr }))
             val vb = best?.bytes
             var size: Long? = null
             var exact = false
@@ -580,7 +587,9 @@ object Engine {
                     size = vb + audioBytes; exact = best.exact && audio.exact
                 }
             }
-            VideoOption(h, best?.w ?: 0, size, exact)
+            val mime = best?.vcodec?.let { CodecPolicy.videoMime(it) }
+            val undecodable = mime != null && !CodecPolicy.deviceDecodes(mime)
+            VideoOption(h, best?.w ?: 0, size, exact, best?.vcodec?.takeIf { it.isNotBlank() && it != "none" }, undecodable)
         }
     }
 
@@ -737,7 +746,9 @@ object Engine {
         req.addOption("-o", File(tmpDir, name).absolutePath)
         if (kind == Kind.VIDEO) {
             val progressiveFirst = Site.forUrl(info.pageUrl) == Site.INSTAGRAM
-            val avoidAv1 = !CodecPolicy.deviceDecodes("video/av01")
+            // a row the UI flagged "may need conversion" has only codecs this device cannot decode: let it pick them, the Transcoder fixes the file
+            val flagged = info.options.firstOrNull { it.height == height }?.needsConversion == true
+            val avoidAv1 = !CodecPolicy.deviceDecodes("video/av01") && !flagged
             val sel = CodecPolicy.videoSelector(height, info.directUrl != null, progressiveFirst, compat, avoidAv1)
             req.addOption("-f", sel)
             // prefer H.264 / AAC among equal matches: plays everywhere, including old 32-bit phones

@@ -217,7 +217,10 @@ class DownloadService : Service() {
             var lastSent = -1f
             val ready = if (req.kind == Kind.VIDEO && AppSettings.autoConvert.value) {
                 done.map { f ->
-                    Transcoder.ensurePlayable(this@DownloadService, f, { DownloadCenter.stopRequested(id) }) { p ->
+                    Transcoder.ensurePlayable(
+                        this@DownloadService, f, { DownloadCenter.stopRequested(id) },
+                        onStart = { lastSent = -1f; DownloadCenter.beginConverting(id) }
+                    ) { p ->
                         if (p >= 1f || p - lastSent >= 0.01f) { lastSent = p; DownloadCenter.update(id) { it.copy(progress = p) } }
                     }
                 }

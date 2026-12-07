@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import com.sesos.app.R
 import kotlinx.coroutines.coroutineScope
@@ -45,7 +46,14 @@ fun SplashOverlay(onRevealStart: () -> Unit, onDone: () -> Unit) {
     val ring = remember { Animatable(0f) }
     val exit = remember { Animatable(0f) }
 
+    val reduce = LocalMotionPolicy.current.reduce
     LaunchedEffect(Unit) {
+        if (reduce) {
+            // reduced motion: no splash animation at all, the app is simply shown
+            onRevealStart()
+            onDone()
+            return@LaunchedEffect
+        }
         coroutineScope {
             // the S takes a soft breath
             launch {
@@ -74,6 +82,7 @@ fun SplashOverlay(onRevealStart: () -> Unit, onDone: () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()
+            .clearAndSetSemantics { }
             .alpha(1f - exit.value)
             .background(bg),
         contentAlignment = Alignment.Center

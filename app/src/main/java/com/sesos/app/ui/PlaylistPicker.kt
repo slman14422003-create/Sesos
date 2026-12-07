@@ -1,5 +1,8 @@
 package com.sesos.app.ui
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -66,17 +69,17 @@ internal fun LazyListScope.playlistPickerSection(s: SearchViewModel, vm: MainVie
     if (s.listDataLoading) item(key = "pl-busy") {
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             Text(stringResource(R.string.playlist_loading), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            LinearProgressIndicator(Modifier.fillMaxWidth().clip(CircleShape))
+            SearchSkeleton(rows = 3)
         }
     }
     s.listDataError?.let { e ->
         item(key = "pl-err") {
-            Text(stringResource(R.string.search_failed, e), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = 6, overflow = TextOverflow.Ellipsis)
+            Text(stringResource(R.string.search_failed, e), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, maxLines = 6, overflow = TextOverflow.Ellipsis)
         }
     }
     if (data == null) return
     if (data.entries.isEmpty()) {
-        item(key = "pl-empty") { Text(stringResource(R.string.no_results), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        item(key = "pl-empty") { EmptyState(R.drawable.illu_empty_home, stringResource(R.string.empty_search)) }
         return
     }
 
@@ -93,10 +96,10 @@ internal fun LazyListScope.playlistPickerSection(s: SearchViewModel, vm: MainVie
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                OutlinedButton(onClick = { s.selectAll() }, shape = RoundedCornerShape(Corners.pill), modifier = Modifier.weight(1f)) {
+                OutlinedButton(onClick = { s.selectAll() }, shape = RoundedCornerShape(Corners.pill), modifier = Modifier.weight(1f).heightIn(min = MinTouch)) {
                     Text(stringResource(R.string.select_all), maxLines = 1)
                 }
-                OutlinedButton(onClick = { s.deselectAll() }, shape = RoundedCornerShape(Corners.pill), modifier = Modifier.weight(1f)) {
+                OutlinedButton(onClick = { s.deselectAll() }, shape = RoundedCornerShape(Corners.pill), modifier = Modifier.weight(1f).heightIn(min = MinTouch)) {
                     Text(stringResource(R.string.deselect_all), maxLines = 1)
                 }
             }
@@ -104,7 +107,7 @@ internal fun LazyListScope.playlistPickerSection(s: SearchViewModel, vm: MainVie
                 onClick = { s.downloadSelected(ctx, vm, Kind.AUDIO, null, done) },
                 enabled = count > 0,
                 shape = RoundedCornerShape(Corners.pill),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().heightIn(min = MinTouch)
             ) {
                 Icon(painterResource(R.drawable.ic_download), contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(Spacing.sm))
@@ -114,7 +117,7 @@ internal fun LazyListScope.playlistPickerSection(s: SearchViewModel, vm: MainVie
                 onClick = { s.downloadSelected(ctx, vm, Kind.VIDEO, h, done) },
                 enabled = count > 0,
                 shape = RoundedCornerShape(Corners.pill),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().heightIn(min = MinTouch)
             ) {
                 Icon(painterResource(R.drawable.ic_video), contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(Spacing.sm))
@@ -131,20 +134,20 @@ private fun EntryRow(e: Yt.Entry, checked: Boolean, modifier: Modifier, onToggle
     Surface(
         shape = RoundedCornerShape(Corners.md),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = modifier.fillMaxWidth().bounceClick(onToggle)
+        modifier = modifier.fillMaxWidth().heightIn(min = MinTouch).toggleable(value = checked, role = Role.Checkbox, onValueChange = { onToggle() })
     ) {
         Row(
             Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.sm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
         ) {
-            Checkbox(checked = checked, onCheckedChange = { onToggle() })
+            Checkbox(checked = checked, onCheckedChange = null)
             Thumb(e.thumb, 64.dp, R.drawable.ic_video)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
-                Text(e.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(e.title, style = MaterialTheme.typography.titleMedium.content(), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val sub = listOfNotNull(duration(e.duration).ifEmpty { null }, e.channel).joinToString(" · ")
                 if (sub.isNotEmpty()) Text(
-                    sub, style = MaterialTheme.typography.bodySmall,
+                    sub, style = MaterialTheme.typography.bodySmall.content(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }

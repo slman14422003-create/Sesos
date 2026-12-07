@@ -34,6 +34,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 
@@ -73,7 +75,7 @@ private fun LoginScreen(site: Site, onClose: () -> Unit) {
     val downloadHere: () -> Unit = {
         val logged = CookieStore.saveFromWebView(site, web?.settings?.userAgentString, clearWeb = false)
         if (!logged && !CookieStore.hasSession(site)) {
-            Toast.makeText(ctx, "غير مسجّل دخول، سيُحاول التنزيل كمحتوى عام", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, ctx.getString(R.string.login_not_logged_in_public), Toast.LENGTH_SHORT).show()
         }
         val i = Intent(ctx, MainActivity::class.java).apply {
             action = Intent.ACTION_SEND
@@ -90,7 +92,7 @@ private fun LoginScreen(site: Site, onClose: () -> Unit) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val ok = try { CookieStore.importFile(ctx, site, uri) } catch (_: Exception) { false }
-            Toast.makeText(ctx, if (ok) "تم استيراد الجلسة" else "الملف لا يحتوي جلسة ${site.label}", Toast.LENGTH_LONG).show()
+            Toast.makeText(ctx, if (ok) ctx.getString(R.string.login_session_imported) else ctx.getString(R.string.login_file_no_session, site.label), Toast.LENGTH_LONG).show()
             if (ok) onClose()
         }
     }
@@ -99,25 +101,25 @@ private fun LoginScreen(site: Site, onClose: () -> Unit) {
         confirmButton = {
             TextButton(onClick = {
                 val ok = CookieStore.importText(site, pasted)
-                Toast.makeText(ctx, if (ok) "تم استيراد الجلسة" else "النص لا يحتوي جلسة ${site.label}", Toast.LENGTH_LONG).show()
+                Toast.makeText(ctx, if (ok) ctx.getString(R.string.login_session_imported) else ctx.getString(R.string.login_text_no_session, site.label), Toast.LENGTH_LONG).show()
                 if (ok) { showPaste = false; onClose() }
-            }) { Text("حفظ") }
+            }) { Text(stringResource(R.string.login_save)) }
         },
         dismissButton = {
             Row {
                 TextButton(onClick = {
                     val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                     pasted = cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString() ?: ""
-                }) { Text("من الحافظة") }
-                TextButton(onClick = { showPaste = false }) { Text("إلغاء") }
+                }) { Text(stringResource(R.string.login_from_clipboard)) }
+                TextButton(onClick = { showPaste = false }) { Text(stringResource(R.string.login_cancel)) }
             }
         },
-        title = { Text("لصق الكوكيز") },
+        title = { Text(stringResource(R.string.login_paste_cookies_title)) },
         text = {
             OutlinedTextField(
                 value = pasted, onValueChange = { pasted = it },
                 modifier = Modifier.fillMaxWidth(), minLines = 4,
-                label = { Text("JSON أو Netscape أو name=value; ...") }
+                label = { Text(stringResource(R.string.login_cookies_hint)) }
             )
         }
     )
@@ -128,28 +130,22 @@ private fun LoginScreen(site: Site, onClose: () -> Unit) {
                 showHelp = false
                 try {
                     ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(site.loginUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                } catch (_: Exception) { Toast.makeText(ctx, "لا يوجد متصفح", Toast.LENGTH_SHORT).show() }
-            }) { Text("فتح المتصفح") }
+                } catch (_: Exception) { Toast.makeText(ctx, ctx.getString(R.string.login_no_browser), Toast.LENGTH_SHORT).show() }
+            }) { Text(stringResource(R.string.login_open_browser)) }
         },
-        dismissButton = { TextButton(onClick = { showHelp = false }) { Text("إلغاء") } },
-        title = { Text("الدخول من متصفح خارجي") },
+        dismissButton = { TextButton(onClick = { showHelp = false }) { Text(stringResource(R.string.login_cancel)) } },
+        title = { Text(stringResource(R.string.login_external_title)) },
         text = {
-            Text(
-                "أنجح طريقة مجانية الآن:\n" +
-                "1) ثبّت Firefox للأندرويد، وأضف إضافة Cookie-Editor.\n" +
-                "2) سجّل دخولك في ${site.label} من Firefox (أو عبر فيسبوك).\n" +
-                "3) افتح Cookie-Editor ← Export ← JSON (يُنسخ للحافظة).\n" +
-                "4) ارجع هنا واضغط \"لصق\" ثم \"من الحافظة\" ثم \"حفظ\"."
-            )
+            Text(stringResource(R.string.login_external_body, site.label))
         }
     )
 
     com.sesos.app.ui.SesosTheme {
         Scaffold(floatingActionButton = {
-            if (looksLikeMedia(currentUrl)) ExtendedFloatingActionButton(onClick = downloadHere) { Text("تنزيل هذا الفيديو") }
+            if (looksLikeMedia(currentUrl)) ExtendedFloatingActionButton(onClick = downloadHere) { Text(stringResource(R.string.login_download_video)) }
         }, topBar = {
             TopAppBar(
-                title = { Text(site.label) },
+                title = { Text(site.label, style = LocalTextStyle.current.copy(textDirection = TextDirection.Content)) },
                 actions = {
                     TextButton(onClick = {
                         desktop = !desktop
@@ -158,31 +154,31 @@ private fun LoginScreen(site: Site, onClose: () -> Unit) {
                             applyBrowserIdentity(w, site, desktop)
                             w.loadUrl(if (desktop) desktopUrl(site) else site.loginUrl)
                         }
-                    }) { Text(if (desktop) "جوال" else "كمبيوتر") }
-                    TextButton(onClick = { error = null; consoleErr = null; web?.reload() }) { Text("إعادة تحميل") }
+                    }) { Text(stringResource(if (desktop) R.string.login_mobile else R.string.login_desktop)) }
+                    TextButton(onClick = { error = null; consoleErr = null; web?.reload() }) { Text(stringResource(R.string.reload)) }
                     TextButton(onClick = {
                         val ok = CookieStore.saveFromWebView(site, web?.settings?.userAgentString, clearWeb = false)
                         Toast.makeText(
                             ctx,
-                            if (ok) "تم حفظ الجلسة بأمان على جهازك" else "ما زلت غير مسجّل الدخول، أكمل الدخول أولاً",
+                            ctx.getString(if (ok) R.string.login_session_saved else R.string.login_still_not_logged_in),
                             Toast.LENGTH_LONG
                         ).show()
                         if (ok) onClose()
-                    }) { Text("تم تسجيل الدخول") }
+                    }) { Text(stringResource(R.string.login_done)) }
                 }
             )
         }) { pad ->
             Column(Modifier.padding(pad).fillMaxSize()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { showHelp = true }) { Text("متصفح خارجي") }
-                    OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }) { Text("ملف") }
-                    OutlinedButton(onClick = { showPaste = true }) { Text("لصق") }
+                    OutlinedButton(onClick = { showHelp = true }) { Text(stringResource(R.string.login_external_browser)) }
+                    OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }) { Text(stringResource(R.string.login_file)) }
+                    OutlinedButton(onClick = { showPaste = true }) { Text(stringResource(R.string.login_paste)) }
                 }
                 if (progress in 1..99) LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
-                webVer?.let { Text("WebView: $it", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp)) }
-                consoleErr?.let { Text("JS: $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 8.dp)) }
+                webVer?.let { Text(stringResource(R.string.login_webview_version, it), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp)) }
+                consoleErr?.let { Text(stringResource(R.string.login_js_error, it), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 8.dp)) }
                 error?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(8.dp))
+                    Text(it, color = MaterialTheme.colorScheme.error, style = LocalTextStyle.current.copy(textDirection = TextDirection.Content), modifier = Modifier.padding(8.dp))
                 }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     AndroidView(
@@ -256,16 +252,16 @@ private fun LoginScreen(site: Site, onClose: () -> Unit) {
                                     }
 
                                     override fun onReceivedError(view: WebView, request: WebResourceRequest, err: WebResourceError) {
-                                        if (request.isForMainFrame) error = "خطأ ${err.errorCode}: ${err.description}\n${request.url.host}"
+                                        if (request.isForMainFrame) error = ctx.getString(R.string.login_error_load, err.errorCode, err.description.toString(), request.url.host ?: "")
                                     }
 
                                     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, resp: WebResourceResponse) {
-                                        if (request.isForMainFrame) error = "HTTP ${resp.statusCode} من ${request.url.host}"
+                                        if (request.isForMainFrame) error = ctx.getString(R.string.login_error_http, resp.statusCode, request.url.host ?: "")
                                     }
 
                                     override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, e: SslError) {
                                         handler.cancel()
-                                        error = "خطأ شهادة SSL — تأكد من التاريخ والوقت في الهاتف"
+                                        error = ctx.getString(R.string.login_error_ssl)
                                     }
                                 }
                                 try {

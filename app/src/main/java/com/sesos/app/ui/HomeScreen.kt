@@ -34,13 +34,39 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import com.sesos.app.AppSettings
+import com.sesos.app.QuickSiteLayout
+import com.sesos.app.Site
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -118,22 +144,26 @@ fun HomeScreen(vm: MainViewModel, s: SearchViewModel) {
             )
         }
 
-        vm.clipSuggestion?.let { link ->
-            item(key = "clip") {
-                SesosCard {
-                    Column(Modifier.padding(Spacing.md)) {
-                        Text(stringResource(R.string.clip_title), style = MaterialTheme.typography.titleMedium)
-                        Text(link, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = { vm.clipSuggestion = null }) { Text(stringResource(R.string.close)) }
-                            TextButton(onClick = {
-                                vm.clipSuggestion = null
-                                s.text = link
-                                s.submit(vm)
-                            }) { Text(stringResource(R.string.clip_download)) }
-                        }
+        item(key = "clip") {
+            // keep the last link while the chip animates out, so it does not collapse to empty text
+            val link = vm.clipSuggestion
+            val shown = remember { androidx.compose.runtime.mutableStateOf("") }
+            if (link != null) shown.value = link
+            val policy = LocalMotionPolicy.current
+            AnimatedVisibility(
+                visible = link != null,
+                enter = fadeIn(policy.spec(Motion.Normal)) + expandVertically(policy.spec(Motion.Normal)),
+                exit = fadeOut(policy.spec(Motion.Fast)) + shrinkVertically(policy.spec(Motion.Fast))
+            ) {
+                ClipChip(
+                    link = shown.value,
+                    onDismiss = { vm.clipSuggestion = null },
+                    onUse = {
+                        vm.clipSuggestion = null
+                        s.text = shown.value
+                        s.submit(vm)
                     }
-                }
+                )
             }
         }
 
@@ -167,6 +197,45 @@ fun HomeScreen(vm: MainViewModel, s: SearchViewModel) {
 }
 
 @Composable
+private fun ClipChip(link: String, onDismiss: () -> Unit, onUse: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(Corners.lg),
+        color = cs.primaryContainer,
+        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }
+    ) {
+        Row(
+            Modifier.padding(start = Spacing.lg, top = Spacing.xs, bottom = Spacing.xs, end = Spacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+        ) {
+            Column(Modifier.weight(1f).padding(vertical = Spacing.sm)) {
+                Text(stringResource(R.string.clip_title), style = MaterialTheme.typography.labelLarge, color = cs.onPrimaryContainer)
+                Text(
+                    link,
+                    style = MaterialTheme.typography.bodySmall.content(),
+                    color = cs.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            TextButton(onClick = onUse, modifier = Modifier.heightIn(min = MinTouch)) {
+                Text(stringResource(R.string.clip_download), color = cs.onPrimaryContainer)
+            }
+            CircleButton(onClick = onDismiss, size = 36.dp, background = Color.Transparent) {
+                Icon(
+                    Icons.Filled.Close,
+                    contentDescription = stringResource(R.string.dismiss),
+                    tint = cs.onPrimaryContainer,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+/** The main control of the app: a tall link/search field with Paste (when empty) or Clear (when filled) and a Go button. */
+@Composable
 private fun SearchBar(
     value: String,
     onValue: (String) -> Unit,
@@ -174,26 +243,28 @@ private fun SearchBar(
     onClear: () -> Unit,
     onGo: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     Surface(
         shape = RoundedCornerShape(Corners.pill),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        color = cs.surfaceContainer,
+        border = BorderStroke(1.5.dp, cs.outline)
     ) {
         Row(
-            Modifier.padding(start = Spacing.lg, end = Spacing.sm),
+            Modifier.heightIn(min = 60.dp).padding(start = Spacing.lg, end = Spacing.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 Icons.Filled.Search,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = cs.onSurfaceVariant,
                 modifier = Modifier.size(22.dp)
             )
             TextField(
                 value = value,
                 onValueChange = onValue,
                 modifier = Modifier.weight(1f),
-                placeholder = { Text(stringResource(R.string.url_hint), style = MaterialTheme.typography.bodyMedium, maxLines = 1) },
+                textStyle = MaterialTheme.typography.bodyLarge.content(),
+                placeholder = { Text(stringResource(R.string.url_hint), style = MaterialTheme.typography.bodyMedium, maxLines = 2) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onGo() }),
@@ -207,31 +278,34 @@ private fun SearchBar(
                 )
             )
             if (value.isNotEmpty()) {
-                CircleButton(onClick = onClear, size = 32.dp) {
+                CircleButton(onClick = onClear, size = 36.dp) {
                     Icon(
                         Icons.Filled.Close,
                         contentDescription = stringResource(R.string.clear),
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
-                Spacer(Modifier.width(Spacing.sm))
             } else {
-                TextButton(onClick = onPaste) {
-                    Text(stringResource(R.string.paste), color = MaterialTheme.colorScheme.primary)
+                TextButton(onClick = onPaste, modifier = Modifier.heightIn(min = MinTouch)) {
+                    Icon(painterResource(R.drawable.ic_paste), contentDescription = null, tint = cs.primary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(Spacing.xs))
+                    Text(stringResource(R.string.paste), color = cs.primary)
                 }
             }
+            Spacer(Modifier.width(Spacing.xs))
             Box(
                 Modifier
-                    .size(44.dp)
+                    .minimumInteractiveComponentSize()
+                    .size(48.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary)
-                    .bounceClick(onGo),
+                    .background(cs.primary)
+                    .bounceClick(Role.Button, null, true, onGo),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowForward,
                     contentDescription = stringResource(R.string.analyze),
-                    tint = Color.White
+                    tint = cs.onPrimary
                 )
             }
         }
@@ -241,15 +315,15 @@ private fun SearchBar(
 private fun LazyListScope.idleSection(s: SearchViewModel) {
     item(key = "sites") { SiteShortcuts() }
     if (s.recents.isNotEmpty()) {
-        item {
+        item(key = "recents-head") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 SectionTitle(stringResource(R.string.recent_searches), Modifier.weight(1f))
-                TextButton(onClick = { s.clearRecents() }) { Text(stringResource(R.string.clear)) }
+                TextButton(onClick = { s.clearRecents() }, modifier = Modifier.heightIn(min = MinTouch)) { Text(stringResource(R.string.clear)) }
             }
         }
         items(s.recents, key = { "recent-$it" }) { q -> RecentRow(q, Modifier.animateItem()) { s.search(q) } }
     }
-    item { SectionTitle(stringResource(R.string.browse)) }
+    item(key = "browse-head") { SectionTitle(stringResource(R.string.browse)) }
     items(categories.chunked(2), key = { row -> "cat-" + row.first().query }) { pair ->
         val ctx = LocalContext.current
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
@@ -268,7 +342,8 @@ private fun RecentRow(q: String, modifier: Modifier = Modifier, onClick: () -> U
         modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(Corners.md))
-            .bounceClick(onClick)
+            .heightIn(min = MinTouch)
+            .bounceClick(Role.Button, null, true, onClick)
             .padding(vertical = Spacing.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.md)
@@ -279,7 +354,7 @@ private fun RecentRow(q: String, modifier: Modifier = Modifier, onClick: () -> U
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp)
         )
-        Text(q, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(q, style = MaterialTheme.typography.bodyLarge.content(), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -293,7 +368,7 @@ private fun CategoryCard(modifier: Modifier, label: String, index: Int, onClick:
     }
     val fg = if (index % 3 == 0) scheme.onPrimaryContainer else scheme.onSurface
     Surface(
-        modifier = modifier.height(76.dp).bounceClick(onClick),
+        modifier = modifier.heightIn(min = 76.dp).bounceClick(Role.Button, null, true, onClick),
         shape = RoundedCornerShape(Corners.lg),
         color = bg,
         border = BorderStroke(1.dp, scheme.outlineVariant)
@@ -317,21 +392,28 @@ private fun LazyListScope.linkSection(vm: MainViewModel, s: SearchViewModel) {
             Text(stringResource(R.string.back_to_results))
         }
     }
-    if (vm.loading) item {
-        LinearProgressIndicator(
-            Modifier.fillMaxWidth().clip(CircleShape),
-            color = MaterialTheme.colorScheme.primary,
-            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-        )
-    }
+    if (vm.loading) item(key = "link-skeleton") { InfoCardSkeleton() }
     vm.error?.let { e ->
         item {
             val ctx = LocalContext.current
-            Column {
-                Text(e, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = {
-                    ErrorReport.copy(ctx, ErrorReport.ANALYZE_KEY, ErrorType.UNKNOWN, e, vm.url)
-                }) { Text(stringResource(R.string.copy_report)) }
+            val cs = MaterialTheme.colorScheme
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(Corners.lg))
+                    .background(cs.errorContainer)
+                    .padding(Spacing.md)
+                    .semantics { error(e); liveRegion = LiveRegionMode.Assertive },
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm)
+            ) {
+                Text(e, style = MaterialTheme.typography.bodyMedium.content(), color = cs.onErrorContainer, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    Button(onClick = { vm.analyze() }, modifier = Modifier.heightIn(min = MinTouch)) { Text(stringResource(R.string.retry)) }
+                    OutlinedButton(
+                        onClick = { ErrorReport.copy(ctx, ErrorReport.ANALYZE_KEY, ErrorType.UNKNOWN, e, vm.url) },
+                        modifier = Modifier.heightIn(min = MinTouch)
+                    ) { Text(stringResource(R.string.copy_report)) }
+                }
             }
         }
     }
@@ -353,8 +435,8 @@ private fun LazyListScope.searchSection(
     when (s.tab) {
         SearchTab.SONGS -> {
             if (s.songsLoading) item(key = "skeleton") { SearchSkeleton() }
-            s.songsError?.let { e -> item { ErrorText(stringResource(R.string.search_failed, e)) } }
-            if (!s.songsLoading && s.songsError == null && s.songs.isEmpty()) item { EmptyText(stringResource(R.string.no_results)) }
+            s.songsError?.let { e -> item(key = "err") { ErrorText(stringResource(R.string.search_failed, e)) } }
+            if (!s.songsLoading && s.songsError == null && s.songs.isEmpty()) item(key = "empty") { EmptyState(R.drawable.illu_empty_home, stringResource(R.string.empty_search)) }
             items(s.songs, key = { it.id }) { t ->
                 TrackRow(t, Modifier.animateItem(), downloads.firstOrNull { it.url == t.url && it.kind == Kind.AUDIO }, { s.openOptions(t, vm) }, { s.openOptions(t, vm) }) {
                     onTrackDownload(t)
@@ -363,8 +445,8 @@ private fun LazyListScope.searchSection(
         }
         SearchTab.PLAYLISTS -> {
             if (s.listsLoading) item(key = "skeleton") { SearchSkeleton() }
-            s.listsError?.let { e -> item { ErrorText(stringResource(R.string.search_failed, e)) } }
-            if (!s.listsLoading && s.listsError == null && s.lists.isEmpty()) item { EmptyText(stringResource(R.string.no_results)) }
+            s.listsError?.let { e -> item(key = "err") { ErrorText(stringResource(R.string.search_failed, e)) } }
+            if (!s.listsLoading && s.listsError == null && s.lists.isEmpty()) item(key = "empty") { EmptyState(R.drawable.illu_empty_home, stringResource(R.string.empty_search)) }
             items(s.lists, key = { it.id }) { l -> PlaylistRow(l, Modifier.animateItem()) { s.openPlaylist(l) } }
         }
     }
@@ -386,7 +468,8 @@ private fun LazyListScope.playlistSection(
                     modifier = Modifier.size(20.dp)
                 )
             }
-            Text(p.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(p.title, style = MaterialTheme.typography.titleLarge.content(), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() })
         }
     }
     item {
@@ -402,16 +485,16 @@ private fun LazyListScope.playlistSection(
                 vm.message = started
             },
             shape = RoundedCornerShape(Corners.pill),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().heightIn(min = MinTouch)
         ) {
             Icon(painterResource(R.drawable.ic_download), contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(Spacing.sm))
             Text(stringResource(R.string.download_playlist_mp3))
         }
     }
-    if (s.tracksLoading) item { Busy(stringResource(R.string.playlist_loading)) }
-    s.tracksError?.let { e -> item { ErrorText(stringResource(R.string.search_failed, e)) } }
-    if (!s.tracksLoading && s.tracksError == null && s.tracks.isEmpty()) item { EmptyText(stringResource(R.string.no_results)) }
+    if (s.tracksLoading) item(key = "tracks-loading") { Busy(stringResource(R.string.playlist_loading)) }
+    s.tracksError?.let { e -> item(key = "err") { ErrorText(stringResource(R.string.search_failed, e)) } }
+    if (!s.tracksLoading && s.tracksError == null && s.tracks.isEmpty()) item(key = "empty") { EmptyState(R.drawable.illu_empty_home, stringResource(R.string.empty_search)) }
     items(s.tracks, key = { it.id }) { t ->
         TrackRow(t, Modifier.animateItem(), downloads.firstOrNull { it.url == t.url && it.kind == Kind.AUDIO }, { s.openOptions(t, vm) }, { s.openOptions(t, vm) }) {
             onTrackDownload(t)
@@ -431,14 +514,16 @@ private fun TabsRow(s: SearchViewModel) {
         SearchTab.entries.forEach { t ->
             val sel = s.tab == t
             val bg by animateColorAsState(
-                if (sel) MaterialTheme.colorScheme.primary else Color.Transparent, label = "tabBg"
+                if (sel) MaterialTheme.colorScheme.primary else Color.Transparent,
+                LocalMotionPolicy.current.spec(Motion.Fast), label = "tabBg"
             )
             Box(
                 Modifier
                     .weight(1f)
-                    .bounceClick { s.selectTab(t) }
                     .clip(RoundedCornerShape(Corners.pill))
                     .background(bg)
+                    .heightIn(min = MinTouch)
+                    .selectable(selected = sel, role = Role.Tab, onClick = { s.selectTab(t) })
                     .padding(vertical = Spacing.md),
                 contentAlignment = Alignment.Center
             ) {
@@ -462,11 +547,11 @@ private fun TrackRow(t: Yt.Track, modifier: Modifier, state: DownloadItem?, onOp
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
         ) {
-            Column(Modifier.weight(1f).bounceClick(onOpen), verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
-                Text(t.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f).bounceClick(Role.Button, null, true, onOpen), verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
+                Text(t.title, style = MaterialTheme.typography.titleMedium.content(), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (!t.channel.isNullOrBlank()) Text(
                     t.channel,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.content(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -489,13 +574,22 @@ private fun TrackRow(t: Yt.Track, modifier: Modifier, state: DownloadItem?, onOp
 private fun Mp3Chip(state: DownloadItem?, onDownload: () -> Unit) {
     val running = state?.status == Status.RUNNING
     val done = state?.status == Status.DONE
+    val label = stringResource(R.string.download_mp3)
+    val doneLabel = stringResource(R.string.download_done)
+    val progressLabel = stringResource(R.string.a11y_download_progress)
     Surface(
         shape = RoundedCornerShape(Corners.pill),
         color = MaterialTheme.colorScheme.primaryContainer,
-        modifier = Modifier.bounceClick { if (!running && !done) onDownload() }
+        modifier = Modifier
+            .heightIn(min = MinTouch)
+            .bounceClick(Role.Button, label, !running && !done) { onDownload() }
+            .semantics {
+                if (done) stateDescription = doneLabel
+                else if (running) stateDescription = progressLabel
+            }
     ) {
         Row(
-            Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm),
+            Modifier.heightIn(min = MinTouch).padding(horizontal = Spacing.md, vertical = Spacing.sm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
         ) {
@@ -511,32 +605,105 @@ private fun Mp3Chip(state: DownloadItem?, onDownload: () -> Unit) {
     }
 }
 
+private data class QuickSite(val site: Site, val start: String, val color: Color, val glyph: Int)
+
+// Neutral glyphs on brand-coloured tiles (no third-party logos are bundled). White on these colours is >= 4.5:1.
+private val quickSiteTable = mapOf(
+    "youtube" to QuickSite(Site.YOUTUBE, "https://m.youtube.com/", Color(0xFFC4001F), R.drawable.ic_site_video),
+    "facebook" to QuickSite(Site.FACEBOOK, "https://m.facebook.com/", Color(0xFF1560C8), R.drawable.ic_site_social),
+    "instagram" to QuickSite(Site.INSTAGRAM, "https://www.instagram.com/", Color(0xFFB3225E), R.drawable.ic_site_camera)
+)
+
 @Composable
 private fun SiteShortcuts() {
     val ctx = LocalContext.current
-    val sites = listOf(
-        Triple(com.sesos.app.Site.YOUTUBE, "https://m.youtube.com/", Color(0xFFFF0033)),
-        Triple(com.sesos.app.Site.FACEBOOK, "https://m.facebook.com/", Color(0xFF1877F2)),
-        Triple(com.sesos.app.Site.INSTAGRAM, "https://www.instagram.com/", Color(0xFFE1306C))
-    )
+    val layout by AppSettings.quickSites.collectAsState()
+    var editing by remember { androidx.compose.runtime.mutableStateOf(false) }
+    val cs = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-        SectionTitle(stringResource(R.string.quick_sites))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            sites.forEachIndexed { i, (site, start, color) ->
-                Column(
-                    Modifier.staggerIn(i).bounceClick {
-                        ctx.startActivity(
-                            Intent(ctx, com.sesos.app.GeckoBrowserActivity::class.java)
-                                .putExtra("site", site.name).putExtra("url", start)
-                        )
-                    },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(Spacing.xs)
-                ) {
-                    Box(Modifier.size(60.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
-                        Text(site.label.take(1), style = MaterialTheme.typography.titleLarge, color = Color.White)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            SectionTitle(stringResource(R.string.quick_sites), Modifier.weight(1f))
+            TextButton(onClick = { editing = !editing }, modifier = Modifier.heightIn(min = MinTouch)) {
+                Text(stringResource(if (editing) R.string.done else R.string.edit))
+            }
+        }
+        if (!editing) {
+            val visible = layout.visible
+            if (visible.isEmpty()) Text(
+                stringResource(R.string.quick_sites_empty),
+                style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                visible.forEachIndexed { i, id ->
+                    val q = quickSiteTable[id] ?: return@forEachIndexed
+                    val open = stringResource(R.string.a11y_open_site, q.site.label)
+                    Column(
+                        Modifier
+                            .staggerIn(i)
+                            .heightIn(min = MinTouch)
+                            .bounceClick(Role.Button, open, true) {
+                                ctx.startActivity(
+                                    Intent(ctx, com.sesos.app.GeckoBrowserActivity::class.java)
+                                        .putExtra("site", q.site.name).putExtra("url", q.start)
+                                )
+                            },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(Spacing.xs)
+                    ) {
+                        Box(Modifier.size(60.dp).clip(CircleShape).background(q.color), contentAlignment = Alignment.Center) {
+                            Icon(painterResource(q.glyph), contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
+                        }
+                        Text(q.site.label, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
                     }
-                    Text(site.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        } else {
+            layout.order.forEachIndexed { i, id ->
+                val q = quickSiteTable[id] ?: return@forEachIndexed
+                val hidden = id in layout.hidden
+                val up = stringResource(R.string.a11y_move_up, q.site.label)
+                val down = stringResource(R.string.a11y_move_down, q.site.label)
+                val show = stringResource(if (hidden) R.string.a11y_show_site else R.string.a11y_hide_site, q.site.label)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(Corners.md))
+                        .background(cs.surfaceContainer)
+                        .padding(horizontal = Spacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+                ) {
+                    Box(Modifier.size(36.dp).clip(CircleShape).background(q.color), contentAlignment = Alignment.Center) {
+                        Icon(painterResource(q.glyph), contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    Text(
+                        q.site.label,
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (hidden) cs.onSurfaceVariant else cs.onSurface
+                    )
+                    CircleButton(onClick = { AppSettings.setQuickSites(layout.move(id, -1)) }, background = Color.Transparent) {
+                        Icon(
+                            painterResource(R.drawable.ic_arrow_up),
+                            contentDescription = up,
+                            modifier = Modifier.size(24.dp).graphicsLayer { alpha = if (i == 0) 0.38f else 1f }
+                        )
+                    }
+                    CircleButton(onClick = { AppSettings.setQuickSites(layout.move(id, 1)) }, background = Color.Transparent) {
+                        Icon(
+                            painterResource(R.drawable.ic_arrow_down),
+                            contentDescription = down,
+                            modifier = Modifier.size(24.dp).graphicsLayer { alpha = if (i == layout.order.lastIndex) 0.38f else 1f }
+                        )
+                    }
+                    CircleButton(onClick = { AppSettings.setQuickSites(layout.toggle(id)) }, background = Color.Transparent) {
+                        Icon(
+                            painterResource(if (hidden) R.drawable.ic_visibility_off else R.drawable.ic_visibility),
+                            contentDescription = show,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
             }
         }
@@ -584,18 +751,26 @@ private fun PlaylistRow(l: Yt.Playlist, modifier: Modifier, onOpen: () -> Unit) 
 @Composable
 private fun Busy(text: String) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-        Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        LinearProgressIndicator(
-            Modifier.fillMaxWidth().clip(CircleShape),
-            color = MaterialTheme.colorScheme.primary,
-            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+        Text(
+            text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
         )
+        SearchSkeleton(rows = 3)
     }
 }
 
 @Composable
 private fun ErrorText(text: String) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = 6, overflow = TextOverflow.Ellipsis)
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.error,
+        maxLines = 6,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+    )
 }
 
 @Composable

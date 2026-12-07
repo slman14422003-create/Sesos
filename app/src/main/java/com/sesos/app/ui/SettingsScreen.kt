@@ -18,7 +18,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -85,23 +88,31 @@ fun SettingsScreen(vm: MainViewModel) {
         contentPadding = PaddingValues(start = Spacing.lg, end = Spacing.lg, top = Spacing.sm, bottom = inset),
         verticalArrangement = Arrangement.spacedBy(Spacing.md)
     ) {
-        item {
+        item(key = "title") {
             Text(
                 stringResource(R.string.settings_title),
                 style = MaterialTheme.typography.displaySmall,
-                modifier = Modifier.padding(top = Spacing.sm)
+                modifier = Modifier.padding(top = Spacing.sm).semantics { heading() }
             )
         }
 
-        item {
-            LanguageCard(current = lang) { code ->
+        // 1. Appearance: language, colours, dark style, Performance mode
+        item(key = "appearance") {
+            AppearanceCard(lang) { code ->
                 lang = code
                 LocaleHelper.set(ctx, code)
                 activity?.recreate()
             }
         }
 
-        item {
+        // 2. Downloads
+        item(key = "downloads") { DownloadSettingsCard() }
+
+        // 3. Engine (yt-dlp)
+        item(key = "engine") { EngineCard(vm) }
+
+        // 4. Accounts
+        item(key = "accounts") {
             AccountsCard(
                 sessions = sessions,
                 onLogin = { site ->
@@ -112,34 +123,21 @@ fun SettingsScreen(vm: MainViewModel) {
             )
         }
 
-        item { DownloadSettingsCard() }
-
-        item { EngineCard(vm) }
-
-        item {
-            SesosCard {
-                Column(Modifier.padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    Text(stringResource(R.string.storage_section), style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        stringResource(R.string.storage_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        item {
-            SesosCard {
-                Column(Modifier.padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    Text(stringResource(R.string.about_section), style = MaterialTheme.typography.titleLarge)
-                    Text("Sesos", style = MaterialTheme.typography.titleMedium)
-                    if (version.isNotBlank()) Text(
-                        stringResource(R.string.version_label, version),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+        // 5. About (storage note + version)
+        item(key = "about") {
+            SettingsCard(stringResource(R.string.about_section)) {
+                Text("Sesos", style = MaterialTheme.typography.titleMedium)
+                if (version.isNotBlank()) Text(
+                    stringResource(R.string.version_label, version),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(stringResource(R.string.storage_section), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = Spacing.sm))
+                Text(
+                    stringResource(R.string.storage_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
@@ -154,7 +152,7 @@ private fun AccountsCard(
 ) {
     SesosCard {
         Column(Modifier.padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-            Text(stringResource(R.string.accounts), style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.accounts), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
             Text(
                 stringResource(R.string.accounts_note),
                 style = MaterialTheme.typography.bodySmall,
@@ -162,7 +160,8 @@ private fun AccountsCard(
             )
             Site.entries.forEach { site ->
                 val on = site.id in sessions
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                val statusText = stringResource(if (on) R.string.logged_in else R.string.logged_out)
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = MinTouch)) {
                     Box(
                         Modifier
                             .size(40.dp)
@@ -191,54 +190,26 @@ private fun AccountsCard(
                             )
                             Spacer(Modifier.width(Spacing.xs))
                             Text(
-                                stringResource(if (on) R.string.logged_in else R.string.logged_out),
+                                statusText,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                     if (on) {
-                        TextButton(onClick = { onLogout(site) }) {
+                        TextButton(onClick = { onLogout(site) }, modifier = Modifier.heightIn(min = MinTouch)) {
                             Text(stringResource(R.string.logout), color = MaterialTheme.colorScheme.error)
                         }
                     } else {
-                        TextButton(onClick = { onImport(site) }) { Text(stringResource(R.string.import_session)) }
+                        TextButton(onClick = { onImport(site) }, modifier = Modifier.heightIn(min = MinTouch)) { Text(stringResource(R.string.import_session)) }
                         Button(
                             onClick = { onLogin(site) },
                             shape = RoundedCornerShape(Corners.pill),
                             contentPadding = PaddingValues(horizontal = Spacing.lg),
+                            modifier = Modifier.heightIn(min = MinTouch),
                             colors = ButtonDefaults.buttonColors()
                         ) { Text(stringResource(R.string.login)) }
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LanguageCard(current: String, onSelect: (String) -> Unit) {
-    SesosCard {
-        Column(Modifier.padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-            Text(stringResource(R.string.language_section), style = MaterialTheme.typography.titleLarge)
-            Text(
-                stringResource(R.string.language_note),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            listOf("system" to R.string.lang_system, "ar" to R.string.lang_ar, "en" to R.string.lang_en).forEach { (code, label) ->
-                val sel = current == code
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(Corners.md))
-                        .background(if (sel) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                        .bounceClick { onSelect(code) }
-                        .padding(Spacing.md),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(stringResource(label), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                    if (sel) Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 }
             }
         }

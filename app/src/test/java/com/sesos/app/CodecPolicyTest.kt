@@ -73,3 +73,18 @@ class CodecPolicyTest {
         assertTrue(RetryPolicy.clearsPartial(ErrorType.CODEC_UNSUPPORTED))
     }
 }
+
+class TranscoderFormatTest {
+    private val any: (String) -> Boolean = { true }
+
+    @Test fun h264TooBigForTheChipNeedsVideoConversion() {
+        val p = Transcoder.Probe("video/avc", "audio/mp4a-latm", 1000, 1080, 1920, 30.0)
+        assertEquals(Transcoder.Need.VIDEO, Transcoder.need(p, "mp4", any) { false })
+        assertEquals(Transcoder.Need.NONE, Transcoder.need(p, "mp4", any) { true })
+    }
+
+    @Test fun defaultFormatCheckKeepsOldBehaviour() {
+        val p = Transcoder.Probe("video/avc", "audio/mp4a-latm", 1000, 1080)
+        assertEquals(Transcoder.Need.NONE, Transcoder.need(p, "mp4", any))
+    }
+}

@@ -152,7 +152,7 @@ object DownloadCenter {
                 if (it.id == id && it.status == Status.QUEUED && !it.removing) {
                     val n = it.copy(
                         status = Status.RUNNING, started = false, waitingWifi = false,
-                        errorType = ErrorType.NONE, message = null, finishedAt = 0L
+                        errorType = ErrorType.NONE, message = null, finishedAt = 0L, phase = Phase.DOWNLOADING
                     )
                     res = n
                     n
@@ -179,7 +179,7 @@ object DownloadCenter {
             if (it.status == Status.DONE || it.status == Status.CANCELED) it
             else it.copy(
                 status = if (rq) Status.QUEUED else Status.PAUSED, started = false, eta = -1L,
-                waitingWifi = rq, errorType = ErrorType.NONE, message = null
+                waitingWifi = rq, errorType = ErrorType.NONE, message = null, phase = Phase.DOWNLOADING
             )
         }
         DLog.i("paused id=$id requeue=$rq")
@@ -245,6 +245,34 @@ object DownloadCenter {
         _items.value.filter { it.status == Status.PAUSED }.forEach { DownloadService.resume(it.id) }
     }
 
+    /** The file is downloaded and is now being re-encoded: the bar restarts from zero, labelled as a different phase. */
+    fun beginConverting(id: String) {
+        update(id) { if (it.status == Status.RUNNING) it.copy(phase = Phase.CONVERTING, progress = 0f, eta = -1L) else it }
+    }
+
+    /** Emitted when a row was swiped away; the UI offers Undo for [UNDO_MS] ([undoDismiss] brings the row back). */
+    val dismissEvents = MutableSharedFlow<DownloadItem>(extraBufferCapacity = 8)
+
+    /**
+     * Swipe-to-remove for finished and failed rows: the row disappears at once and the real removal (for ERROR: row, database
+     * entry and temp folder) waits for the Undo window. Saved media is never touched either way.
+     */
+    fun dismissWithUndo(id: String) {
+        val item = get(id) ?: return
+        if (item.status != Status.DONE && item.status != Status.ERROR) return
+        hide(id)
+        dismissEvents.tryEmit(item)
+        scope.launch {
+            delay(UNDO_MS + 200L)
+            val cur = get(id) ?: return@launch
+            if (cur.hidden && (cur.status == Status.DONE || cur.status == Status.ERROR)) dismiss(id)
+        }
+    }
+
+    fun undoDismiss(id: String) {
+        update(id) { if (it.hidden) it.copy(hidden = false) else it }
+    }
+
     fun markAcked(id: String) {
         update(id) { if (it.started) it else it.copy(started = true) }
     }
@@ -269,7 +297,7 @@ object DownloadCenter {
         val now = System.currentTimeMillis()
         update(id) {
             if (it.status == Status.DONE || it.status == Status.CANCELED) it
-            else it.copy(status = Status.ERROR, errorType = type, message = clean ?: it.message, finishedAt = now)
+            else it.copy(status = Status.ERROR, errorType = type, message = clean ?: it.message, finishedAt = now, phase = Phase.DOWNLOADING)
         }
         scope.launch {
             delay(ERROR_EXPIRE_MS)
@@ -325,7 +353,7 @@ object DownloadCenter {
         update(id) {
             val n = it.copy(
                 status = Status.QUEUED, errorType = ErrorType.NONE, message = null, attempt = 0, started = false,
-                finishedAt = 0L, hidden = false, removing = false, waitingWifi = false
+                finishedAt = 0L, hidden = false, removing = false, waitingWifi = false, phase = Phase.DOWNLOADING
             )
             res = n; n
         }

@@ -1,97 +1,211 @@
 package com.sesos.app.ui
 
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.foundation.layout.aspectRatio
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import com.sesos.app.ErrorType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.sesos.app.CodecLabel
+import com.sesos.app.CodecPolicy
+import com.sesos.app.ConvertEstimate
 import com.sesos.app.DownloadCenter
 import com.sesos.app.DownloadItem
 import com.sesos.app.DownloadService
+import com.sesos.app.Engine
 import com.sesos.app.ErrorReport
+import com.sesos.app.ErrorType
 import com.sesos.app.FileAccess
 import com.sesos.app.Kind
+import com.sesos.app.LocalizedFormat
 import com.sesos.app.MainViewModel
 import com.sesos.app.MediaInfo
+import com.sesos.app.Phase
+import com.sesos.app.QualityCandidate
+import com.sesos.app.QualitySummaries
 import com.sesos.app.R
-import com.sesos.app.Status
+import com.sesos.app.RecommendedPicker
 import com.sesos.app.Resolution
-import com.sesos.app.SizeText
-import androidx.compose.material3.AlertDialog
+import com.sesos.app.Status
+import java.util.Locale
 
-/** Space the screens leave at the bottom so the floating bar never covers content. */
+/** Space the screens leave at the bottom so the navigation bar never covers content. */
 val LocalBarInset = compositionLocalOf { 96.dp }
 
-internal fun fmtDuration(sec: Int): String =
-    if (sec >= 3600) "%d:%02d:%02d".format(sec / 3600, sec % 3600 / 60, sec % 60)
-    else "%d:%02d".format(sec / 60, sec % 60)
+// ---------- locale-aware text ----------
+
+/** The locale the UI is shown in (the in-app language choice wraps the Context, so this follows it). */
+@Composable
+internal fun rememberLocale(): Locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
 
 @Composable
-internal fun SesosCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+private fun rememberSizeUnits(): LocalizedFormat.Units {
+    val b = stringResource(R.string.unit_bytes)
+    val kb = stringResource(R.string.unit_kb)
+    val mb = stringResource(R.string.unit_mb)
+    val gb = stringResource(R.string.unit_gb)
+    return remember(b, kb, mb, gb) { LocalizedFormat.Units(b, kb, mb, gb) }
+}
+
+@Composable
+internal fun sizeLabel(bytes: Long): String = LocalizedFormat.size(bytes, rememberLocale(), rememberSizeUnits())
+
+@Composable
+internal fun durationText(sec: Int): String = LocalizedFormat.duration(sec, rememberLocale())
+
+@Composable
+internal fun percentText(fraction: Float): String = LocalizedFormat.percent(fraction, rememberLocale())
+
+internal fun fmtDuration(sec: Int, locale: Locale = Locale.getDefault()): String = LocalizedFormat.duration(sec, locale)
+
+/** "≈ 12.3 MB" for an estimate, "12.3 MB" for a size the site reported as a byte count. */
+@Composable
+internal fun sizeText(bytes: Long?, exact: Boolean): String = when {
+    bytes == null || bytes <= 0L -> stringResource(R.string.size_unknown)
+    exact -> stringResource(R.string.size_exact, sizeLabel(bytes))
+    else -> stringResource(R.string.size_estimated, sizeLabel(bytes))
+}
+
+// ---------- basic building blocks ----------
+
+@Composable
+internal fun SesosCard(
+    modifier: Modifier = Modifier,
+    container: Color = MaterialTheme.colorScheme.surfaceContainer,
+    border: Color = MaterialTheme.colorScheme.outlineVariant,
+    content: @Composable () -> Unit
+) {
+    val policy = LocalMotionPolicy.current
+    val size = if (policy.reduce) Modifier else Modifier.animateContentSize(policy.spec(Motion.Fast))
     Surface(
-        modifier = modifier.fillMaxWidth().animateContentSize(),
+        modifier = modifier.fillMaxWidth().then(size),
         shape = RoundedCornerShape(Corners.card),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = container,
+        border = BorderStroke(1.dp, border),
         content = content
     )
 }
 
 @Composable
 internal fun SectionTitle(text: String, modifier: Modifier = Modifier) {
-    Text(text, style = MaterialTheme.typography.titleLarge, modifier = modifier.padding(top = Spacing.sm))
+    Text(
+        text,
+        style = MaterialTheme.typography.titleLarge,
+        modifier = modifier.padding(top = Spacing.sm).semantics { heading() }
+    )
+}
+
+/** Small rounded label. Colours come from the caller so each badge kind keeps one meaning. */
+@Composable
+internal fun Pill(
+    text: String,
+    container: Color,
+    content: Color,
+    modifier: Modifier = Modifier,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null
+) {
+    Row(
+        modifier
+            .clip(RoundedCornerShape(Corners.pill))
+            .background(container)
+            .padding(horizontal = Spacing.md, vertical = Spacing.xxs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
+    ) {
+        if (icon != null) Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(14.dp))
+        Text(text, style = MaterialTheme.typography.labelMedium, color = content)
+    }
+}
+
+/** An image request with an explicit pixel size, so a full-resolution bitmap is never decoded for a thumbnail. */
+@Composable
+private fun rememberThumbRequest(model: Any?, widthPx: Int, heightPx: Int): ImageRequest {
+    val ctx = LocalContext.current
+    val fade = LocalMotionPolicy.current.decorative
+    return remember(model, widthPx, heightPx, fade) {
+        ImageRequest.Builder(ctx).data(model).size(widthPx, heightPx).crossfade(fade).build()
+    }
 }
 
 @Composable
 internal fun Thumb(model: Any?, size: Dp, placeholder: Int, modifier: Modifier = Modifier) {
+    val px = with(LocalDensity.current) { size.roundToPx() }
     Box(
         modifier
             .size(size)
@@ -101,7 +215,7 @@ internal fun Thumb(model: Any?, size: Dp, placeholder: Int, modifier: Modifier =
     ) {
         if (model != null) {
             AsyncImage(
-                model = model,
+                model = rememberThumbRequest(model, px, px),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -120,14 +234,24 @@ internal fun Thumb(model: Any?, size: Dp, placeholder: Int, modifier: Modifier =
 /** Round download button that turns into a progress ring, then a check mark. */
 @Composable
 internal fun DownloadAction(state: DownloadItem?, onDownload: () -> Unit) {
-    Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+    val progressLabel = stringResource(R.string.a11y_download_progress)
+    Box(
+        Modifier.size(MinTouch).semantics { liveRegion = LiveRegionMode.Polite },
+        contentAlignment = Alignment.Center
+    ) {
         if (state != null && state.status == Status.RUNNING) {
-            val smooth by animateFloatAsState(state.progress, tween(350, easing = LinearEasing), label = "ring")
+            val smooth by animateFloatAsState(state.progress, LocalMotionPolicy.current.spec(350, easing = LinearEasing), label = "ring")
             if (state.progress > 0f) CircularProgressIndicator(
                 progress = { smooth },
-                modifier = Modifier.size(30.dp),
+                modifier = Modifier.size(30.dp).semantics {
+                    contentDescription = progressLabel
+                    progressBarRangeInfo = ProgressBarRangeInfo(state.progress.coerceIn(0f, 1f), 0f..1f)
+                },
                 strokeWidth = 3.dp
-            ) else CircularProgressIndicator(modifier = Modifier.size(30.dp), strokeWidth = 3.dp)
+            ) else CircularProgressIndicator(
+                modifier = Modifier.size(30.dp).semantics { contentDescription = progressLabel },
+                strokeWidth = 3.dp
+            )
         } else if (state != null && state.status == Status.DONE) {
             Icon(
                 Icons.Filled.Check,
@@ -162,6 +286,11 @@ internal fun startTrackDownload(ctx: Context, t: com.sesos.app.Yt.Track) {
 /** 16:9 thumbnail with a duration badge (bottom corner) and an optional centred play button. */
 @Composable
 internal fun VideoThumb(model: Any?, durationSec: Int, modifier: Modifier = Modifier, onPlay: (() -> Unit)? = null) {
+    // decode no more than the screen needs (capped for low-RAM phones), in 16:9
+    val density = LocalDensity.current
+    val widthPx = minOf(with(density) { LocalConfiguration.current.screenWidthDp.dp.roundToPx() }, 960)
+    val heightPx = widthPx * 9 / 16
+    val locale = rememberLocale()
     Box(
         modifier
             .fillMaxWidth()
@@ -170,7 +299,7 @@ internal fun VideoThumb(model: Any?, durationSec: Int, modifier: Modifier = Modi
             .background(MaterialTheme.colorScheme.surfaceContainerHighest)
     ) {
         if (model != null) AsyncImage(
-            model = model,
+            model = rememberThumbRequest(model, widthPx, heightPx),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
@@ -180,14 +309,14 @@ internal fun VideoThumb(model: Any?, durationSec: Int, modifier: Modifier = Modi
                 .align(Alignment.Center)
                 .size(48.dp)
                 .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.55f))
-                .bounceClick(onPlay),
+                .background(Color.Black.copy(alpha = 0.6f))
+                .bounceClick(Role.Button, null, true, onPlay),
             contentAlignment = Alignment.Center
         ) {
             Icon(Icons.Filled.PlayArrow, contentDescription = stringResource(R.string.preview), tint = Color.White, modifier = Modifier.size(30.dp))
         }
         if (durationSec > 0) Text(
-            fmtDuration(durationSec),
+            fmtDuration(durationSec, locale),
             style = MaterialTheme.typography.labelMedium,
             color = Color.White,
             modifier = Modifier
@@ -200,16 +329,62 @@ internal fun VideoThumb(model: Any?, durationSec: Int, modifier: Modifier = Modi
     }
 }
 
-/** One download choice: icon, title (e.g. "MP4 • 720p"), small note, download arrow on the end. */
+// ---------- empty states ----------
+
+/** Illustration (vector, tinted) + one line of guidance + at most one action. */
 @Composable
-internal fun FormatRow(title: String, sub: String?, icon: Int, onClick: () -> Unit) {
+internal fun EmptyState(
+    illustration: Int,
+    message: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
+) {
+    Column(
+        modifier.fillMaxWidth().padding(vertical = Spacing.xxl, horizontal = Spacing.lg),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Spacing.lg)
+    ) {
+        Icon(
+            painterResource(illustration),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(width = 160.dp, height = 120.dp)
+        )
+        Text(
+            message,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        if (actionLabel != null && onAction != null) Button(onClick = onAction, modifier = Modifier.heightIn(min = MinTouch)) {
+            Text(actionLabel)
+        }
+    }
+}
+
+// ---------- download options ----------
+
+internal enum class MediaType { VIDEO, AUDIO, IMAGE }
+
+/** One download choice. [extra] holds the badge row (recommended, codec, size, conversion hint). */
+@Composable
+internal fun FormatRow(
+    title: String,
+    icon: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    sub: String? = null,
+    extra: (@Composable () -> Unit)? = null
+) {
+    val label = stringResource(R.string.a11y_start_download)
     Surface(
         shape = RoundedCornerShape(Corners.md),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth().bounceClick(onClick)
+        modifier = modifier.fillMaxWidth().bounceClick(Role.Button, label, true, onClick)
     ) {
         Row(
-            Modifier.padding(horizontal = Spacing.md, vertical = Spacing.md),
+            Modifier.heightIn(min = MinTouch).padding(horizontal = Spacing.md, vertical = Spacing.md),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.md)
         ) {
@@ -219,24 +394,25 @@ internal fun FormatRow(title: String, sub: String?, icon: Int, onClick: () -> Un
             ) {
                 Icon(painterResource(icon), contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(20.dp))
             }
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
                 if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                extra?.invoke()
             }
             Icon(painterResource(R.drawable.ic_download), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
         }
     }
 }
 
-/** "~12.3 MB" for an estimate, "12.3 MB" for a size the site reported as a byte count. */
 @Composable
-internal fun sizeText(bytes: Long?, exact: Boolean): String = when {
-    bytes == null || bytes <= 0L -> stringResource(R.string.size_unknown)
-    exact -> stringResource(R.string.size_exact, SizeText.bytes(bytes))
-    else -> stringResource(R.string.size_estimated, SizeText.bytes(bytes))
+private fun typeIcon(t: MediaType): Int = when (t) {
+    MediaType.VIDEO -> R.drawable.ic_video
+    MediaType.AUDIO -> R.drawable.ic_music_note
+    MediaType.IMAGE -> R.drawable.ic_image
 }
 
-/** The list of choices shared by the home options card and the share pop-up. */
+/** The choices shared by the home options card and the share pop-up: a type selector, then the qualities for that type. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun FormatList(
     info: MediaInfo,
@@ -248,41 +424,129 @@ internal fun FormatList(
     onImage: () -> Unit,
     maxVideo: Int = 5
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-        if (info.hasVideo) {
-            if (info.heights.isEmpty()) {
-                FormatRow("MP4", stringResource(R.string.best_quality), R.drawable.ic_video) { onVideo(null) }
+    val types = remember(info.hasVideo, info.hasAudio, info.imageUrl) {
+        buildList {
+            if (info.hasVideo) add(MediaType.VIDEO)
+            if (info.hasAudio) add(MediaType.AUDIO)
+            if (info.imageUrl != null) add(MediaType.IMAGE)
+        }
+    }
+    var selIndex by rememberSaveable { mutableIntStateOf(0) }
+    val current = MediaType.entries.getOrNull(selIndex)?.takeIf { it in types } ?: types.firstOrNull()
+    val locale = rememberLocale()
+
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+        if (types.size > 1) {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                types.forEachIndexed { i, t ->
+                    SegmentedButton(
+                        selected = t == current,
+                        onClick = { selIndex = t.ordinal },
+                        shape = SegmentedButtonDefaults.itemShape(index = i, count = types.size),
+                        modifier = Modifier.heightIn(min = MinTouch),
+                        icon = { Icon(painterResource(typeIcon(t)), contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        label = {
+                            Text(
+                                when (t) {
+                                    MediaType.VIDEO -> "MP4"
+                                    MediaType.AUDIO -> "MP3"
+                                    MediaType.IMAGE -> stringResource(R.string.download_image)
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+                }
             }
-            info.heights.take(maxVideo).forEach { h ->
-                val opt = info.options.firstOrNull { it.height == h }
-                // while the full analysis is still running the size is simply not known yet: show nothing instead of a guess
-                val sub = if (opt == null && refining) null else sizeText(opt?.sizeBytes, opt?.sizeExact == true)
-                FormatRow("MP4 • " + Resolution.label(opt?.width ?: 0, h), sub, R.drawable.ic_video) { onVideo(h) }
+        }
+
+        when (current) {
+            MediaType.VIDEO -> {
+                if (info.heights.isEmpty()) {
+                    FormatRow("MP4", R.drawable.ic_video, { onVideo(null) }, sub = stringResource(R.string.best_quality))
+                }
+                val shown = remember(info.heights, maxVideo) { info.heights.take(maxVideo) }
+                // Engine.targetHeight() reads the bandwidth meter: ask once per card, not per recomposition
+                val target = remember(info.pageUrl) { Engine.targetHeight() }
+                val legacy = remember { CodecPolicy.isLegacyDevice() }
+                val recommended = remember(shown, info.options, target) {
+                    RecommendedPicker.pick(
+                        shown.map { h -> QualityCandidate(h, info.options.firstOrNull { it.height == h }?.needsConversion == true) },
+                        target
+                    )
+                }
+                shown.forEach { h ->
+                    val opt = info.options.firstOrNull { it.height == h }
+                    // while the full analysis is still running the size is simply not known yet: show nothing instead of a guess
+                    val size = if (opt == null && refining) null else sizeText(opt?.sizeBytes, opt?.sizeExact == true)
+                    val codec = CodecLabel.of(opt?.vcodec)
+                    val needsConv = opt?.needsConversion == true
+                    val minutes = if (needsConv) ConvertEstimate.minutes(info.duration, legacy) else 0
+                    val cs = MaterialTheme.colorScheme
+                    FormatRow(
+                        title = Resolution.label(opt?.width ?: 0, h),
+                        icon = R.drawable.ic_video,
+                        onClick = { onVideo(h) },
+                        extra = {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                                verticalArrangement = Arrangement.spacedBy(Spacing.xs)
+                            ) {
+                                if (h == recommended) Pill(
+                                    stringResource(R.string.badge_recommended), cs.tertiaryContainer, cs.onTertiaryContainer,
+                                    icon = Icons.Filled.Star
+                                )
+                                if (codec != null) Pill(codec, cs.surfaceContainerHighest, cs.onSurfaceVariant)
+                                if (size != null) Pill(size, cs.surfaceContainerHighest, cs.onSurfaceVariant)
+                                if (needsConv) Pill(
+                                    if (minutes > 0) stringResource(R.string.badge_convert_time, LocalizedFormat.integer(minutes.toLong(), locale))
+                                    else stringResource(R.string.badge_convert),
+                                    cs.secondaryContainer, cs.onSecondaryContainer,
+                                    icon = Icons.Filled.Warning
+                                )
+                            }
+                        }
+                    )
+                }
+                if (info.compatHidden) Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+                ) {
+                    Icon(Icons.Filled.Info, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                    Text(
+                        stringResource(R.string.compat_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (refining) {
+                    FormatRowsSkeleton(rows = 2)
+                    Text(
+                        stringResource(R.string.refining_formats),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
+            MediaType.AUDIO -> FormatRow("MP3", R.drawable.ic_music_note, onAudio, sub = stringResource(R.string.download_audio))
+            MediaType.IMAGE -> FormatRow(stringResource(R.string.download_image), R.drawable.ic_image, onImage)
+            null -> {}
         }
-        if (info.hasAudio) {
-            FormatRow("MP3", stringResource(R.string.download_audio), R.drawable.ic_music_note) { onAudio() }
-        }
-        if (info.imageUrl != null) {
-            FormatRow(stringResource(R.string.download_image), null, R.drawable.ic_image) { onImage() }
-        }
-        if (refining) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                Text(
-                    stringResource(R.string.refining_formats),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
+
         if (info.hasVideo || info.hasAudio) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Switch(checked = downloadAll, onCheckedChange = onDownloadAll)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = MinTouch)
+                    .toggleable(value = downloadAll, role = Role.Switch, onValueChange = onDownloadAll),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Switch(checked = downloadAll, onCheckedChange = null)
                 Spacer(Modifier.width(Spacing.md))
                 Text(
                     stringResource(R.string.download_all),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -290,22 +554,49 @@ internal fun FormatList(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun InfoCard(info: MediaInfo, vm: MainViewModel) {
+    val locale = rememberLocale()
+    val summary = remember(info) { QualitySummaries.of(info) }
+    val showPlayer = info.hasVideo && (info.stream != null || vm.refining)
     SesosCard {
         Column(Modifier.padding(Spacing.md), verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-            if (info.hasVideo && (info.stream != null || vm.refining)) {
-                InlinePlayer(info, vm.playerGen, vm.playerFailed, { vm.onPlayerError() }, { vm.retryPlayer() })
-            } else {
-                VideoThumb(info.thumbnail, info.duration)
+            // the 16:9 box is always reserved, so the page does not jump when the player replaces the thumbnail
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).mediaEnter()) {
+                Crossfade(targetState = showPlayer, animationSpec = LocalMotionPolicy.current.spec(Motion.Fast), label = "media") { player ->
+                    if (player) InlinePlayer(info, vm.playerGen, vm.playerFailed, { vm.onPlayerError() }, { vm.retryPlayer() })
+                    else VideoThumb(info.thumbnail, info.duration)
+                }
             }
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
-                Text(info.title, style = MaterialTheme.typography.titleMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(
+                    info.title,
+                    style = MaterialTheme.typography.titleMedium.content(),
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
                 if (!info.uploader.isNullOrBlank()) Text(
                     info.uploader,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.content(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+            if (summary != null) {
+                val cs = MaterialTheme.colorScheme
+                val codec = CodecLabel.of(summary.vcodec)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.xs)
+                ) {
+                    Pill(
+                        stringResource(R.string.badge_best, Resolution.label(summary.width, summary.height)),
+                        cs.primaryContainer, cs.onPrimaryContainer
+                    )
+                    if (codec != null) Pill(codec, cs.surfaceContainerHighest, cs.onSurfaceVariant)
+                    if (summary.sizeBytes != null) Pill(sizeText(summary.sizeBytes, summary.sizeExact), cs.surfaceContainerHighest, cs.onSurfaceVariant)
+                    if (info.duration > 0) Pill(fmtDuration(info.duration, locale), cs.surfaceContainerHighest, cs.onSurfaceVariant)
+                }
             }
             FormatList(
                 info = info,
@@ -320,114 +611,201 @@ internal fun InfoCard(info: MediaInfo, vm: MainViewModel) {
     }
 }
 
+// ---------- downloads ----------
+
+/**
+ * One row of the download queue. While RUNNING it shows one of two phases with their own icon, label and bar:
+ * Downloading (primary colour, ordinary bar) and Converting (secondary colour, thicker bar), so the bar restarting
+ * from zero during re-encoding is explained instead of looking like a failure.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DownloadRow(d: DownloadItem, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
-    val smooth by animateFloatAsState(d.progress, tween(350, easing = LinearEasing), label = "bar")
+    val policy = LocalMotionPolicy.current
+    val smooth by animateFloatAsState(d.progress, policy.spec(350, easing = LinearEasing), label = "bar")
     // canceled (and expired failed) rows fade out over 600 ms before they leave the list
-    val fade by animateFloatAsState(if (d.removing) 0f else 1f, tween(DownloadCenter.FADE_MS.toInt(), easing = LinearEasing), label = "fade")
-    SesosCard(modifier.graphicsLayer { alpha = fade }) {
+    val fade by animateFloatAsState(
+        if (d.removing) 0f else 1f,
+        if (policy.reduce) tween(0) else tween(DownloadCenter.FADE_MS.toInt(), easing = LinearEasing),
+        label = "fade"
+    )
+    val cs = MaterialTheme.colorScheme
+    val isError = d.status == Status.ERROR
+    SesosCard(
+        modifier.graphicsLayer { alpha = fade },
+        container = if (isError) cs.errorContainer else cs.surfaceContainer,
+        border = if (isError) cs.error.copy(alpha = 0.4f) else cs.outlineVariant
+    ) {
         Row(Modifier.padding(Spacing.md), horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
-            if (d.thumbnail != null) Thumb(d.thumbnail, 56.dp, R.drawable.ic_music_note)
+            if (d.thumbnail != null && !isError) Thumb(d.thumbnail, 56.dp, R.drawable.ic_music_note)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                Text(d.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    d.title,
+                    style = MaterialTheme.typography.titleMedium.content(),
+                    color = if (isError) cs.onErrorContainer else Color.Unspecified,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
                 when (d.status) {
                     Status.RUNNING -> {
-                        if (!d.started) Text(
-                            stringResource(R.string.download_starting),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        ) else if (d.attempt > 0) Text(
-                            stringResource(R.string.download_retrying, d.attempt),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        val converting = d.phase == Phase.CONVERTING
+                        val accent = if (converting) cs.secondary else cs.primary
+                        val phaseLabel = stringResource(if (converting) R.string.phase_converting else R.string.phase_downloading)
+                        val pctText = percentText(d.progress)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                            Icon(
+                                painterResource(if (converting) R.drawable.ic_convert else R.drawable.ic_download),
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                if (!d.started && !converting) stringResource(R.string.download_starting) else phaseLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = accent
+                            )
+                            if (d.started && !converting && d.attempt > 0) Text(
+                                stringResource(R.string.download_retrying, d.attempt),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant
+                            )
+                        }
+                        val barMod = Modifier
+                            .fillMaxWidth()
+                            .clip(CircleShape)
+                            .semantics {
+                                stateDescription = "$phaseLabel $pctText"
+                                progressBarRangeInfo = ProgressBarRangeInfo(d.progress.coerceIn(0f, 1f), 0f..1f)
+                            }
                         if (d.progress > 0f) LinearProgressIndicator(
                             progress = { smooth },
-                            modifier = Modifier.fillMaxWidth().clip(CircleShape),
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                            modifier = if (converting) barMod.heightIn(min = 8.dp) else barMod,
+                            color = accent,
+                            trackColor = if (converting) cs.secondaryContainer else cs.surfaceContainerHighest
                         ) else LinearProgressIndicator(
-                            Modifier.fillMaxWidth().clip(CircleShape),
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                            modifier = if (converting) barMod.heightIn(min = 8.dp) else barMod,
+                            color = accent,
+                            trackColor = if (converting) cs.secondaryContainer else cs.surfaceContainerHighest
                         )
-                        Row(
+                        if (converting) Text(
+                            stringResource(R.string.phase_converting_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant
+                        )
+                        val eta = if (!converting && d.eta > 0) stringResource(R.string.eta_left, durationText(d.eta.toInt())) else null
+                        val sizePart = if (d.sizeBytes > 0L) sizeText(d.sizeBytes, d.sizeExact) else null
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
+                            verticalArrangement = Arrangement.Center
                         ) {
-                            val pct = (d.progress * 100).toInt()
-                            val sizePart = if (d.sizeBytes > 0L) " · " + sizeText(d.sizeBytes, d.sizeExact) else ""
                             Text(
-                                (if (d.eta > 0) "$pct% · " + stringResource(R.string.eta_left, "%d:%02d".format(d.eta / 60, d.eta % 60)) else "$pct%") + sizePart,
+                                listOfNotNull(pctText, eta, sizePart).joinToString(" · "),
                                 style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f)
+                                color = cs.onSurfaceVariant,
+                                modifier = Modifier.align(Alignment.CenterVertically)
                             )
-                            // pausing keeps the partial file; only offered when the server accepts range requests (or is not known to refuse)
-                            if (d.resumable && d.kind != Kind.IMAGE) TextButton(onClick = { DownloadService.pause(d.id) }) {
-                                Text(stringResource(R.string.pause))
-                            }
-                            TextButton(onClick = { DownloadService.cancel(d.id) }) {
-                                Text(stringResource(R.string.cancel), color = MaterialTheme.colorScheme.error)
+                            Row {
+                                // pausing keeps the partial file; only offered when the server accepts range requests, never mid-conversion
+                                if (!converting && d.resumable && d.kind != Kind.IMAGE) TextButton(onClick = { DownloadService.pause(d.id) }) {
+                                    Text(stringResource(R.string.pause))
+                                }
+                                TextButton(onClick = { DownloadService.cancel(d.id) }) {
+                                    Text(stringResource(R.string.cancel), color = cs.error)
+                                }
                             }
                         }
                     }
-                    Status.DONE -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
+                    Status.DONE -> Row(
+                        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.Check, contentDescription = null, tint = cs.tertiary)
                         Spacer(Modifier.width(Spacing.sm))
                         Text(stringResource(R.string.download_done), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                        TextButton(onClick = { ctx.open(d) }) { Text(stringResource(R.string.open)) }
-                        TextButton(onClick = { DownloadCenter.dismiss(d.id) }) {
-                            Text(stringResource(R.string.hide), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
                     }
-                    Status.ERROR -> Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                        Text(
-                            errorText(d),
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = { ErrorReport.copy(ctx, d.id, d.errorType, d.message, d.url) }) {
-                                Text(stringResource(R.string.copy_report))
-                            }
-                            TextButton(onClick = { DownloadCenter.dismiss(d.id) }) { Text(stringResource(R.string.hide)) }
-                            if (d.url != null) TextButton(onClick = { DownloadService.retry(ctx, d) }) {
-                                Text(stringResource(R.string.retry))
-                            }
-                        }
-                    }
+                    Status.ERROR -> ErrorCard(d)
                     Status.QUEUED, Status.PAUSED -> Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             stringResource(
                                 if (d.status == Status.PAUSED) R.string.paused else if (d.waitingWifi) R.string.waiting_wifi else R.string.queued
                             ),
                             Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = cs.onSurfaceVariant
                         )
                         if (d.status == Status.PAUSED) TextButton(onClick = { DownloadService.resume(d.id) }) { Text(stringResource(R.string.resume)) }
                         TextButton(onClick = { DownloadService.cancel(d.id) }) {
-                            Text(stringResource(R.string.cancel), color = MaterialTheme.colorScheme.error)
+                            Text(stringResource(R.string.cancel), color = cs.error)
                         }
                     }
                     Status.CANCELED -> Text(
                         stringResource(R.string.download_canceled),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = cs.onSurfaceVariant
                     )
+                }
+                if (d.status == Status.DONE) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { ctx.open(d) }) { Text(stringResource(R.string.open)) }
+                    TextButton(onClick = { DownloadCenter.dismissWithUndo(d.id) }) {
+                        Text(stringResource(R.string.hide), color = cs.onSurfaceVariant)
+                    }
                 }
             }
         }
     }
 }
 
-/** Failure line shown to the user: the engine's message plus a plain-language hint for the classified cause. */
+/**
+ * Failure content for a row of the queue: a short human sentence (not the raw engine text), the technical detail in small
+ * print, and the two actions people need, visible in the card itself.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun errorText(d: DownloadItem): String {
+internal fun ErrorCard(d: DownloadItem, modifier: Modifier = Modifier, showHide: Boolean = true) {
+    val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val summary = errorSummary(d)
+    Column(
+        modifier.semantics {
+            error(summary)
+            liveRegion = LiveRegionMode.Assertive
+        },
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm)
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), verticalAlignment = Alignment.Top) {
+            Icon(Icons.Filled.Warning, contentDescription = null, tint = cs.error, modifier = Modifier.size(20.dp))
+            Text(summary, style = MaterialTheme.typography.bodyMedium, color = cs.onErrorContainer, modifier = Modifier.weight(1f))
+        }
+        val detail = d.message.orEmpty()
+        if (detail.isNotBlank()) Text(
+            detail,
+            style = MaterialTheme.typography.bodySmall.content(),
+            color = cs.onErrorContainer.copy(alpha = 0.8f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            if (d.url != null) Button(
+                onClick = { DownloadService.retry(ctx, d) },
+                modifier = Modifier.heightIn(min = MinTouch)
+            ) { Text(stringResource(R.string.retry)) }
+            OutlinedButton(
+                onClick = { ErrorReport.copy(ctx, d.id, d.errorType, d.message, d.url) },
+                modifier = Modifier.heightIn(min = MinTouch)
+            ) {
+                Icon(painterResource(R.drawable.ic_copy), contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(Spacing.sm))
+                Text(stringResource(R.string.copy_report))
+            }
+            if (showHide) TextButton(onClick = { DownloadCenter.dismissWithUndo(d.id) }) { Text(stringResource(R.string.hide)) }
+        }
+    }
+}
+
+/** Short plain-language reason for a failure; the raw engine message is shown separately in small print. */
+@Composable
+internal fun errorSummary(d: DownloadItem): String {
     val hint = when (d.errorType) {
         ErrorType.NETWORK -> R.string.err_hint_network
         ErrorType.HTTP_403 -> R.string.err_hint_forbidden
@@ -440,14 +818,9 @@ internal fun errorText(d: DownloadItem): String {
         ErrorType.SERVICE_START -> R.string.err_hint_service
         ErrorType.STARTUP_TIMEOUT -> R.string.err_hint_timeout
         ErrorType.INTERRUPTED -> R.string.err_hint_interrupted
-        else -> null
-    }?.let { stringResource(it) }
-    val m = d.message.orEmpty()
-    return when {
-        hint != null && m.isNotBlank() -> stringResource(R.string.download_failed, m) + "\n" + hint
-        hint != null -> hint
-        else -> stringResource(R.string.download_failed, m)
+        else -> R.string.err_hint_unknown
     }
+    return stringResource(hint)
 }
 
 internal fun Context.openUri(uri: Uri, mime: String?) {

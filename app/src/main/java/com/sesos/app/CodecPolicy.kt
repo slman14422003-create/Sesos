@@ -34,6 +34,27 @@ object CodecPolicy {
         }
     }
 
+    /**
+     * Whether some decoder of this device can really play a [w]x[h] stream at [fps] with [mime]. Having a decoder for the codec
+     * is not enough: many 32-bit chips list H.264 but stop at 720p or at a lower profile/level, and the gallery then says
+     * "unsupported format" and plays only the sound. Unknown size -> assume yes.
+     */
+    fun deviceDecodesFormat(mime: String, w: Int, h: Int, fps: Double, profile: Int = 0, level: Int = 0): Boolean {
+        if (w <= 0 || h <= 0) return deviceDecodes(mime)
+        return try {
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+                if (info.isEncoder || info.supportedTypes.none { it.equals(mime, ignoreCase = true) }) return@any false
+                val caps = info.getCapabilitiesForType(mime)
+                val vc = caps.videoCapabilities ?: return@any true
+                val sizeOk = if (fps > 0) vc.areSizeAndRateSupported(w, h, fps) else vc.isSizeSupported(w, h)
+                val levelOk = profile <= 0 || caps.profileLevels.any { it.profile == profile && (level <= 0 || it.level >= level) }
+                sizeOk && levelOk
+            }
+        } catch (_: Throwable) {
+            true
+        }
+    }
+
     /** yt-dlp vcodec string -> Android mime; null when unknown or audio-only. */
     fun videoMime(vcodec: String): String? {
         val v = vcodec.lowercase()
@@ -83,15 +104,21 @@ object CodecPolicy {
 
 /** Looks inside a finished video and, when the device cannot play it, re-encodes it with the bundled ffmpeg. */
 object Transcoder {
-    data class Probe(val videoMime: String?, val audioMime: String?, val durationMs: Long, val height: Int)
+    data class Probe(
+        val videoMime: String?, val audioMime: String?, val durationMs: Long, val height: Int,
+        val width: Int = 0, val frameRate: Double = 0.0, val profile: Int = 0, val level: Int = 0
+    )
     enum class Need { NONE, AUDIO, VIDEO }
 
     private val MP4_LIKE = setOf("mp4", "m4v", "mov", "3gp")
 
     /** Pure decision so it can be tested without a device. */
-    fun need(p: Probe, ext: String, decodes: (String) -> Boolean): Need {
+    fun need(
+        p: Probe, ext: String, decodes: (String) -> Boolean,
+        formatOk: (Probe) -> Boolean = { true }
+    ): Need {
         val v = p.videoMime
-        if (v != null && !decodes(v)) return Need.VIDEO
+        if (v != null && (!decodes(v) || !formatOk(p))) return Need.VIDEO
         val a = p.audioMime
         if (a != null) {
             val badInMp4 = ext.lowercase() in MP4_LIKE && (a == "audio/opus" || a == "audio/vorbis")
@@ -108,6 +135,10 @@ object Transcoder {
             var a: String? = null
             var dur = 0L
             var h = 0
+            var w = 0
+            var fps = 0.0
+            var prof = 0
+            var lvl = 0
             for (i in 0 until ex.trackCount) {
                 val f = ex.getTrackFormat(i)
                 val m = f.getString(MediaFormat.KEY_MIME) ?: continue
@@ -115,9 +146,13 @@ object Transcoder {
                 if (m.startsWith("video/") && v == null) {
                     v = m
                     if (f.containsKey(MediaFormat.KEY_HEIGHT)) h = f.getInteger(MediaFormat.KEY_HEIGHT)
+                    if (f.containsKey(MediaFormat.KEY_WIDTH)) w = f.getInteger(MediaFormat.KEY_WIDTH)
+                    if (f.containsKey(MediaFormat.KEY_FRAME_RATE)) fps = try { f.getInteger(MediaFormat.KEY_FRAME_RATE).toDouble() } catch (_: Throwable) { f.getFloat(MediaFormat.KEY_FRAME_RATE).toDouble() }
+                    if (f.containsKey("profile")) prof = try { f.getInteger("profile") } catch (_: Throwable) { 0 }
+                    if (f.containsKey("level")) lvl = try { f.getInteger("level") } catch (_: Throwable) { 0 }
                 } else if (m.startsWith("audio/") && a == null) a = m
             }
-            Probe(v, a, dur, h)
+            Probe(v, a, dur, h, w, fps, prof, lvl)
         } finally {
             ex.release()
         }
@@ -175,16 +210,21 @@ object Transcoder {
     /**
      * Returns [file] untouched when it already plays on this device; otherwise a converted H.264/AAC mp4
      * (audio-only fix keeps the video stream as is). A failed conversion keeps the original, so nothing is lost.
+     * [onStart] runs once, only when a conversion really begins (so the UI can switch to the "Converting" phase);
      * [onProgress] receives 0..1 for the conversion phase.
      */
     suspend fun ensurePlayable(
-        ctx: android.content.Context, file: File, shouldStop: () -> Boolean, onProgress: (Float) -> Unit
+        ctx: android.content.Context, file: File, shouldStop: () -> Boolean, onStart: () -> Unit = {}, onProgress: (Float) -> Unit
     ): File = withContext(Dispatchers.IO) {
         val job = currentCoroutineContext()[Job]
         val p = probe(file) ?: return@withContext file
-        val todo = need(p, file.extension, CodecPolicy::deviceDecodes)
+        val todo = need(p, file.extension, CodecPolicy::deviceDecodes) { q ->
+            q.videoMime == null || CodecPolicy.deviceDecodesFormat(q.videoMime, q.width, q.height, q.frameRate, q.profile, q.level)
+        }
         if (todo == Need.NONE) return@withContext file
-        DLog.i("convert needed: $todo video=${p.videoMime} audio=${p.audioMime} file=${file.name}")
+        DLog.i("convert needed: $todo video=${p.videoMime} ${p.width}x${p.height}@${p.frameRate} profile=${p.profile} level=${p.level} audio=${p.audioMime} file=${file.name}")
+        if (ffmpeg(ctx) == null) DLog.w("convert needed but libffmpeg.so was not found; the original file is kept")
+        onStart()
         val out = File(file.parentFile, file.nameWithoutExtension + ".conv.mp4")
         val stop = { shouldStop() || job?.isActive == false }
         val common = listOf("-y", "-nostdin", "-nostats", "-progress", "pipe:1", "-i", file.absolutePath)
@@ -192,10 +232,13 @@ object Transcoder {
         val attempts: List<List<String>> = if (todo == Need.AUDIO) {
             listOf(common + listOf("-map", "0:v:0?", "-map", "0:a:0?", "-c:v", "copy") + tail)
         } else {
-            val scale = if (p.height > 720) listOf("-vf", "scale=-2:'min(720,ih)'") else emptyList()
+            // aim at a size and profile this chip really decodes: 720p if it can, otherwise 480p
+            val cap = if (CodecPolicy.deviceDecodesFormat("video/avc", 1280, 720, 30.0)) 720 else 480
+            val scale = if (p.height > cap) listOf("-vf", "scale=-2:'min($cap,ih)'") else emptyList()
+            val safe = listOf("-profile:v", "main", "-level", "3.1", "-r", "30")
             val map = listOf("-map", "0:v:0", "-map", "0:a:0?")
             listOf(
-                common + map + scale + listOf("-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p") + tail,
+                common + map + scale + listOf("-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p") + safe + tail,
                 common + map + scale + listOf("-c:v", "mpeg4", "-q:v", "4", "-pix_fmt", "yuv420p") + tail
             )
         }

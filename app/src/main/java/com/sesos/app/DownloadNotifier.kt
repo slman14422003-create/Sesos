@@ -77,7 +77,7 @@ object DownloadNotifier {
             val last = shown[d.id]
             val pct = (d.progress * 100).toInt()
             val signature = when (d.status) {
-                Status.RUNNING -> "R|${d.title}|$pct|${d.eta}|${d.started}|${d.resumable}"
+                Status.RUNNING -> "R|${d.title}|$pct|${d.eta}|${d.started}|${d.resumable}|${d.phase}"
                 Status.PAUSED -> "P|${d.title}|$pct"
                 else -> d.status.name
             }
@@ -127,11 +127,16 @@ object DownloadNotifier {
         val s = LocaleHelper.wrap(ctx)
         val running = d.status == Status.RUNNING
         val pct = (d.progress * 100).toInt().coerceIn(0, 100)
+        val converting = running && d.phase == Phase.CONVERTING
         val text = if (!running) s.getString(R.string.paused) + " · $pct%"
+        else if (converting) s.getString(R.string.phase_converting) + " · $pct%"
         else if (d.eta > 0) "$pct% · " + s.getString(R.string.eta_left, "%d:%02d".format(d.eta / 60, d.eta % 60))
         else "$pct%"
         val b = NotificationCompat.Builder(ctx, CH_PROGRESS)
-            .setSmallIcon(if (running) android.R.drawable.stat_sys_download else android.R.drawable.ic_media_pause)
+            .setSmallIcon(
+                if (converting) android.R.drawable.stat_notify_sync
+                else if (running) android.R.drawable.stat_sys_download else android.R.drawable.ic_media_pause
+            )
             .setContentTitle(d.title)
             .setContentText(text)
             .setContentIntent(openApp(ctx))
@@ -140,7 +145,7 @@ object DownloadNotifier {
             .setOnlyAlertOnce(true)
         // a paused item stays ungrouped: removing the service summary would remove its children
         if (running) b.setGroup(GROUP)
-        if (running && d.resumable && d.kind != Kind.IMAGE) {
+        if (running && !converting && d.resumable && d.kind != Kind.IMAGE) {
             b.addAction(0, s.getString(R.string.pause), action(ctx, d.id, NotificationActionReceiver.PAUSE))
         }
         if (!running) b.addAction(0, s.getString(R.string.resume), action(ctx, d.id, NotificationActionReceiver.RESUME))

@@ -1,5 +1,9 @@
 package com.sesos.app.ui
 
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.heightIn
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -217,7 +221,7 @@ internal fun InlinePlayer(
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(Spacing.sm),
-                modifier = Modifier.padding(Spacing.md)
+                modifier = Modifier.padding(Spacing.md).semantics { liveRegion = LiveRegionMode.Polite }
             ) {
                 if (failed) {
                     Text(
@@ -225,7 +229,7 @@ internal fun InlinePlayer(
                         color = Color.White,
                         style = MaterialTheme.typography.bodyMedium
                     )
-                    TextButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
+                    TextButton(onClick = onRetry, modifier = Modifier.heightIn(min = MinTouch)) { Text(stringResource(R.string.retry)) }
                 } else {
                     CircularProgressIndicator(Modifier.size(32.dp), color = Color.White, strokeWidth = 3.dp)
                     Text(
