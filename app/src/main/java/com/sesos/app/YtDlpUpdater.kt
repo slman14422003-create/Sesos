@@ -78,40 +78,105 @@ object YtDlpUpdater {
         return null
     }
 
-    /** True when the file is a readable zip that carries a __main__.py entry. */
+    // The official yt-dlp file is a zipapp: a "#!" line followed by a zip. Android's ZipFile rejects the prefix,
+    // so the central directory is read here directly (it sits right before the end record whatever the prefix).
+
+    private class ZEntry(val name: String, val method: Int, val csize: Long, val usize: Long, val localOff: Long)
+
+    private fun u16(b: ByteArray, o: Int): Int = (b[o].toInt() and 0xff) or ((b[o + 1].toInt() and 0xff) shl 8)
+    private fun u32(b: ByteArray, o: Int): Long = u16(b, o).toLong() or (u16(b, o + 2).toLong() shl 16)
+
+    private fun readZipDirectory(f: File): List<ZEntry>? {
+        java.io.RandomAccessFile(f, "r").use { raf ->
+            val len = raf.length()
+            if (len < 22) return null
+            val tailLen = minOf(len, 65557L).toInt()
+            val tail = ByteArray(tailLen)
+            raf.seek(len - tailLen)
+            raf.readFully(tail)
+            var e = -1
+            for (i in tailLen - 22 downTo 0) {
+                if (tail[i] == 0x50.toByte() && tail[i + 1] == 0x4b.toByte() && tail[i + 2] == 5.toByte() && tail[i + 3] == 6.toByte()) { e = i; break }
+            }
+            if (e < 0) return null
+            val cdSize = u32(tail, e + 12)
+            val cdOff = u32(tail, e + 16)
+            val cdStart = (len - tailLen + e) - cdSize
+            if (cdStart < 0 || cdSize > 16L * 1024 * 1024) return null
+            val shift = cdStart - cdOff
+            val cd = ByteArray(cdSize.toInt())
+            raf.seek(cdStart)
+            raf.readFully(cd)
+            val out = ArrayList<ZEntry>()
+            var p = 0
+            while (p + 46 <= cd.size && u32(cd, p) == 0x02014b50L) {
+                val n = u16(cd, p + 28)
+                val x = u16(cd, p + 30)
+                val c = u16(cd, p + 32)
+                if (p + 46 + n > cd.size) break
+                out.add(ZEntry(String(cd, p + 46, n, Charsets.UTF_8), u16(cd, p + 10), u32(cd, p + 20), u32(cd, p + 24), u32(cd, p + 42) + shift))
+                p += 46 + n + x + c
+            }
+            return out
+        }
+    }
+
+    private fun readEntryText(f: File, en: ZEntry): String? {
+        if (en.csize > 2L * 1024 * 1024 || en.usize > 2L * 1024 * 1024) return null
+        java.io.RandomAccessFile(f, "r").use { raf ->
+            val h = ByteArray(30)
+            raf.seek(en.localOff)
+            raf.readFully(h)
+            if (u32(h, 0) != 0x04034b50L) return null
+            val comp = ByteArray(en.csize.toInt())
+            raf.seek(en.localOff + 30 + u16(h, 26) + u16(h, 28))
+            raf.readFully(comp)
+            return when (en.method) {
+                0 -> String(comp, Charsets.UTF_8)
+                8 -> {
+                    val inf = java.util.zip.Inflater(true)
+                    try {
+                        inf.setInput(comp)
+                        val buf = ByteArray(en.usize.toInt())
+                        var off = 0
+                        while (off < buf.size && !inf.finished()) {
+                            val r = inf.inflate(buf, off, buf.size - off)
+                            if (r == 0 && (inf.needsInput() || inf.needsDictionary())) break
+                            off += r
+                        }
+                        String(buf, 0, off, Charsets.UTF_8)
+                    } finally { inf.end() }
+                }
+                else -> null
+            }
+        }
+    }
+
+    /** True when the file is a readable zip (a "#!" prefix is fine) that carries a __main__.py entry. */
     fun isRunnableZip(f: File): Boolean = try {
-        f.isFile && f.length() >= MIN_BYTES && ZipFile(f).use { z -> z.entries().asSequence().any { e -> e.name == "__main__.py" } }
+        f.isFile && f.length() >= MIN_BYTES && (readZipDirectory(f)?.any { it.name == "__main__.py" } == true)
     } catch (_: Throwable) { false }
 
     /** Version inside a yt-dlp zipapp, or null when the file is not a complete yt-dlp package. */
     fun versionFromZip(f: File): String? {
         if (!f.isFile || f.length() < MIN_BYTES) return null
         return try {
-            ZipFile(f).use { z ->
-                var hasMain = false
-                var ver: java.util.zip.ZipEntry? = null
-                for (e in z.entries()) {
-                    val n = e.name
-                    if (n == "__main__.py" || n.endsWith("/__main__.py")) hasMain = true
-                    if (n == "yt_dlp/version.py" || (ver == null && n.endsWith("/yt_dlp/version.py"))) ver = e
-                }
-                if (!hasMain) return null
-                val v = ver ?: return null
-                val text = z.getInputStream(v).use { String(it.readBytes(), Charsets.UTF_8) }
-                versionFromSource(text)
-            }
+            val entries = readZipDirectory(f) ?: return null
+            if (entries.none { it.name == "__main__.py" || it.name.endsWith("/__main__.py") }) return null
+            val ver = entries.firstOrNull { it.name == "yt_dlp/version.py" }
+                ?: entries.firstOrNull { it.name.endsWith("/yt_dlp/version.py") }
+                ?: return null
+            readEntryText(f, ver)?.let { versionFromSource(it) }
         } catch (_: Throwable) { null }
     }
 
-    /** Why a file is not accepted as a yt-dlp package: entry count and first names, or the error. */
+    /** Why a file is not accepted as a yt-dlp package: entry count and first names, or the first bytes. */
     fun describeZip(f: File): String = try {
-        ZipFile(f).use { z ->
-            val names = z.entries().asSequence().map { it.name }.toList()
-            "zip n=" + names.size + " " + names.take(6).joinToString(",")
-        }
+        val names = readZipDirectory(f)?.map { it.name }
+        if (names != null) "zip n=" + names.size + " " + names.take(6).joinToString(",")
+        else "no zip directory head=" + f.inputStream().use { i -> ByteArray(8).also { i.read(it) }.joinToString("") { b -> "%02x".format(b) } }
     } catch (t: Throwable) {
-        val head = try { f.inputStream().use { i -> ByteArray(8).also { i.read(it) }.joinToString("") { b -> "%02x".format(b) } } } catch (_: Throwable) { "?" }
-        t.javaClass.simpleName + " head=" + head
+        t.javaClass.simpleName
     }
 
     fun sha256(f: File): String {

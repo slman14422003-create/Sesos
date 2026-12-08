@@ -86,4 +86,20 @@ class YtDlpUpdaterTest {
     @Test fun readsPackageVersionAlias() {
         assertEquals("2026.12.05", YtDlpUpdater.versionFromSource("_pkg_version = '2026.12.05'"))
     }
+
+    @Test fun readsZipappWithInterpreterLine() {
+        val f = File.createTempFile("zipapp", "")
+        f.deleteOnExit()
+        val bos = java.io.ByteArrayOutputStream()
+        bos.write("#!/usr/bin/env python3\n".toByteArray())
+        java.util.zip.ZipOutputStream(bos).use { z ->
+            z.putNextEntry(java.util.zip.ZipEntry("__main__.py")); z.write("print(1)".toByteArray()); z.closeEntry()
+            z.putNextEntry(java.util.zip.ZipEntry("yt_dlp/__init__.py")); z.write("x=1".toByteArray()); z.closeEntry()
+            z.putNextEntry(java.util.zip.ZipEntry("yt_dlp/version.py")); z.write("__version__ = '2026.12.05'\n".toByteArray()); z.closeEntry()
+            z.putNextEntry(java.util.zip.ZipEntry("pad.bin")); z.write(ByteArray(300 * 1024) { (it * 31).toByte() }); z.closeEntry()
+        }
+        f.writeBytes(bos.toByteArray())
+        assertTrue(YtDlpUpdater.isRunnableZip(f))
+        assertEquals("2026.12.05", YtDlpUpdater.versionFromZip(f))
+    }
 }

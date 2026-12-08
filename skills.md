@@ -285,4 +285,7 @@
 - تقدم: صار locate يلاقي الحزمة، والخطأ التالي «The update failed verification» = Outcome.VERIFY_FAILED من فحوص ما بعد التنزيل (السبب لم يكن ظاهرًا في الرسالة)
 - إصلاح: الرسالة تعرض الآن detail مع VERIFY_FAILED؛ versionFromSource يقبل __version__ أو _pkg_version؛ فحص الحزمة المنزّلة لا يفشل إن لم تُقرأ النسخة من version.py (الأصالة مثبتة بمجموع SHA-256 الرسمي) بل يكتفي بأن تكون zip فيها __main__.py، ولا يفشل عند اختلاف النسخة عن وسم الإصدار (تحذير فقط)
 - اختبار جديد: readsPackageVersionAlias
+- السبب الفعلي لفشل التحقق: الملف المنزّل من yt-dlp يبدأ بسطر shebang (head=23212f7573722f62 أي #!/usr/b) ثم zip، وZipFile في أندرويد يرمي ZipException مع هذه البادئة
+- إصلاح: قارئ zip خاص في YtDlpUpdater (readZipDirectory وreadEntryText) يقرأ الفهرس المركزي الواقع قبل سجل النهاية مباشرة بغض النظر عن البادئة، ويفك version.py بـ Inflater؛ عليه تقوم versionFromZip وisRunnableZip وdescribeZip. ZipFile يبقى فقط في unzipSafe لتخطيط المجلد المفكوك
+- اختبار جديد: readsZipappWithInterpreterLine
 
