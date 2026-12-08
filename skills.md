@@ -288,4 +288,5 @@
 - السبب الفعلي لفشل التحقق: الملف المنزّل من yt-dlp يبدأ بسطر shebang (head=23212f7573722f62 أي #!/usr/b) ثم zip، وZipFile في أندرويد يرمي ZipException مع هذه البادئة
 - إصلاح: قارئ zip خاص في YtDlpUpdater (readZipDirectory وreadEntryText) يقرأ الفهرس المركزي الواقع قبل سجل النهاية مباشرة بغض النظر عن البادئة، ويفك version.py بـ Inflater؛ عليه تقوم versionFromZip وisRunnableZip وdescribeZip. ZipFile يبقى فقط في unzipSafe لتخطيط المجلد المفكوك
 - اختبار جديد: readsZipappWithInterpreterLine
+- فشل CI في اختبار readsZipappWithInterpreterLine (YtDlpUpdaterTest سطر 102): ملف الحشو كان نمطًا دوريًا يُضغط إلى حجم صغير فيقل الملف عن MIN_BYTES (200KB) فيرفضه isRunnableZip؛ الإصلاح: حشو عشوائي بـ Random(7) لا ينضغط. الخلل في الاختبار وليس في الكود الرئيسي، والبناء المترجم نجح (compileDebugKotlin وcompileReleaseKotlin)
 

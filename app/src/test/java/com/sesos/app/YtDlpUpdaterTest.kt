@@ -96,7 +96,7 @@ class YtDlpUpdaterTest {
             z.putNextEntry(java.util.zip.ZipEntry("__main__.py")); z.write("print(1)".toByteArray()); z.closeEntry()
             z.putNextEntry(java.util.zip.ZipEntry("yt_dlp/__init__.py")); z.write("x=1".toByteArray()); z.closeEntry()
             z.putNextEntry(java.util.zip.ZipEntry("yt_dlp/version.py")); z.write("__version__ = '2026.12.05'\n".toByteArray()); z.closeEntry()
-            z.putNextEntry(java.util.zip.ZipEntry("pad.bin")); z.write(ByteArray(300 * 1024) { (it * 31).toByte() }); z.closeEntry()
+            z.putNextEntry(java.util.zip.ZipEntry("pad.bin")); z.write(ByteArray(300 * 1024).also { b -> Random(7).nextBytes(b) }); z.closeEntry()
         }
         f.writeBytes(bos.toByteArray())
         assertTrue(YtDlpUpdater.isRunnableZip(f))
