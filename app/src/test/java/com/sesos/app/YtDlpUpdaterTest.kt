@@ -82,4 +82,8 @@ class YtDlpUpdaterTest {
         assertNull(YtDlpUpdater.versionOf(File(d, "missing")))
         d.deleteRecursively()
     }
+
+    @Test fun readsPackageVersionAlias() {
+        assertEquals("2026.12.05", YtDlpUpdater.versionFromSource("_pkg_version = '2026.12.05'"))
+    }
 }

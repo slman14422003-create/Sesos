@@ -282,4 +282,7 @@
 - تشخيص ثانٍ: الملف موجود فعلًا في no_backup/youtubedl-android/yt-dlp/yt-dlp (3073120 بايت) والمكتبة تضع الحزمة هناك، لكن versionFromZip كان يرفضه لأن بنية الـ zip لا تطابق الفحص الصارم
 - إصلاح: versionFromZip صار يقبل __main__.py أو أي مسار ينتهي به وyt_dlp/version.py بأي بادئة؛ وlocate له احتياط يقبل ملفًا باسم yt-dlp داخل مجلد اسمه yt-dlp بحجم كافٍ حتى لو لم تُقرأ نسخته، والتحديث يتحقق بالاختبار الدخاني ويتراجع إن فشل
 - describeZip يظهر في diagnose سبب الرفض إن بقي
+- تقدم: صار locate يلاقي الحزمة، والخطأ التالي «The update failed verification» = Outcome.VERIFY_FAILED من فحوص ما بعد التنزيل (السبب لم يكن ظاهرًا في الرسالة)
+- إصلاح: الرسالة تعرض الآن detail مع VERIFY_FAILED؛ versionFromSource يقبل __version__ أو _pkg_version؛ فحص الحزمة المنزّلة لا يفشل إن لم تُقرأ النسخة من version.py (الأصالة مثبتة بمجموع SHA-256 الرسمي) بل يكتفي بأن تكون zip فيها __main__.py، ولا يفشل عند اختلاف النسخة عن وسم الإصدار (تحذير فقط)
+- اختبار جديد: readsPackageVersionAlias
 

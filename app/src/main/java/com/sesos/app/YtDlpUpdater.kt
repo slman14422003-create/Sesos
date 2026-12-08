@@ -70,8 +70,18 @@ object YtDlpUpdater {
         return false
     }
 
-    fun versionFromSource(src: String): String? =
-        Regex("__version__\\s*=\\s*['\"]([0-9][0-9A-Za-z.\\-+]*)['\"]").find(src)?.groupValues?.get(1)
+    fun versionFromSource(src: String): String? {
+        for (name in listOf("__version__", "_pkg_version")) {
+            val m = Regex(name + "\\s*=\\s*['\"]([0-9][0-9A-Za-z.\\-+]*)['\"]").find(src)
+            if (m != null) return m.groupValues[1]
+        }
+        return null
+    }
+
+    /** True when the file is a readable zip that carries a __main__.py entry. */
+    fun isRunnableZip(f: File): Boolean = try {
+        f.isFile && f.length() >= MIN_BYTES && ZipFile(f).use { z -> z.entries().asSequence().any { e -> e.name == "__main__.py" } }
+    } catch (_: Throwable) { false }
 
     /** Version inside a yt-dlp zipapp, or null when the file is not a complete yt-dlp package. */
     fun versionFromZip(f: File): String? {
@@ -396,8 +406,11 @@ object YtDlpUpdater {
             val staged = File(stage, "yt-dlp")
             val got = download(binUrl, staged)
             if (got != expected) return Result(Outcome.VERIFY_FAILED, detail = "checksum mismatch")
-            val stagedVersion = versionFromZip(staged) ?: return Result(Outcome.VERIFY_FAILED, detail = "not a yt-dlp package")
-            if (stagedVersion != tag) return Result(Outcome.VERIFY_FAILED, detail = "version $stagedVersion does not match release $tag")
+            // authenticity is already proven by the checksum of the official release; here only make sure it is a runnable zipapp
+            val stagedVersion = versionFromZip(staged)
+                ?: tag.takeIf { isRunnableZip(staged) }
+                ?: return Result(Outcome.VERIFY_FAILED, detail = "not a yt-dlp package: " + describeZip(staged))
+            if (stagedVersion != tag) DLog.w("yt-dlp package reports $stagedVersion for release $tag")
 
             // keep the working copy, install next to it, then prove the new one runs
             if (target.parentFile == null) return Result(Outcome.UNSUPPORTED_LAYOUT)
