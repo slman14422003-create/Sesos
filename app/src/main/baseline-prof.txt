@@ -1,2 +1,0 @@
-HSPLcom/sesos/app/**;->**(**)**
-Lcom/sesos/app/**;
