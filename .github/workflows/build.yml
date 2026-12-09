@@ -52,6 +52,13 @@ jobs:
           done
           diff "$RUNNER_TEMP/debug-libs.txt" "$RUNNER_TEMP/release-libs.txt"
 
+      - name: APK size report (largest entries)
+        run: |
+          for apk in app/build/outputs/apk/release/*.apk; do
+            echo "### $apk: $(du -h "$apk" | cut -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
+            unzip -lv "$apk" | sort -k3 -n -r | head -25 | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
       - uses: actions/upload-artifact@v4
         with:
           name: Sesos-apk

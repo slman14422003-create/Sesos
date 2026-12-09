@@ -28,6 +28,9 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     RESUME -> DownloadService.resume(id)
                     CANCEL -> DownloadService.cancel(id)
                 }
+            } catch (t: Throwable) {
+                // a failed notification action must never crash the app process
+                DLog.w("notification action $action failed id=$id", t)
             } finally {
                 result.finish()
             }

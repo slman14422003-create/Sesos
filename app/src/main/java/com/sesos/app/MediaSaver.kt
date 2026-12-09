@@ -57,8 +57,12 @@ object MediaSaver {
             }
             return uri to mime
         } else {
-            val target = File(File(Environment.getExternalStoragePublicDirectory(dir), "Sesos").apply { mkdirs() }, file.name)
-            file.copyTo(target, overwrite = true)
+            val folder = File(Environment.getExternalStoragePublicDirectory(dir), "Sesos").apply { mkdirs() }
+            // same name twice: keep both files like MediaStore does on Android 10+, never overwrite the first
+            var target = File(folder, file.name)
+            var n = 1
+            while (target.exists()) { target = File(folder, "${file.nameWithoutExtension} ($n).${file.extension}"); n++ }
+            file.copyTo(target, overwrite = false)
             MediaScannerConnection.scanFile(ctx, arrayOf(target.absolutePath), arrayOf(mime), null)
             return Uri.fromFile(target) to mime
         }

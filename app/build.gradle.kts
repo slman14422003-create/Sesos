@@ -67,6 +67,12 @@ android {
             useLegacyPackaging = true
             pickFirsts += "**/libc++_shared.so"
         }
+        resources {
+            excludes += listOf(
+                "META-INF/*.version", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/DEPENDENCIES",
+                "META-INF/AL2.0", "META-INF/LGPL2.1", "DebugProbesKt.bin", "kotlin-tooling-metadata.json"
+            )
+        }
     }
 
     splits {
