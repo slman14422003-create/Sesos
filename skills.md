@@ -290,3 +290,15 @@
 - اختبار جديد: readsZipappWithInterpreterLine
 - فشل CI في اختبار readsZipappWithInterpreterLine (YtDlpUpdaterTest سطر 102): ملف الحشو كان نمطًا دوريًا يُضغط إلى حجم صغير فيقل الملف عن MIN_BYTES (200KB) فيرفضه isRunnableZip؛ الإصلاح: حشو عشوائي بـ Random(7) لا ينضغط. الخلل في الاختبار وليس في الكود الرئيسي، والبناء المترجم نجح (compileDebugKotlin وcompileReleaseKotlin)
 
+## إعادة تصميم شاشة تسجيل الدخول (GeckoBrowserActivity) وحذف WebView والكمبيوتر
+- القرار: Gecko هو المحرك الوحيد؛ لا WebView ولا وضع كمبيوتر
+- حُذف: LoginActivity.kt كاملًا، مدخله في AndroidManifest.xml، ملفا النصوص values/strings_login.xml وvalues-en/strings_login.xml (كل مفاتيح login_* كانت مستخدمة فيه وحده)، مفتاحا desktop_mode وmobile_mode من strings.xml بالنسختين، تبعية androidx.webkit من app/build.gradle.kts، والدالة CookieStore.saveFromWebView مع استيرادي CookieManager وWebSettings (لم تعد مستخدمة)
+- looksLikeMedia انتقلت من LoginActivity إلى GeckoBrowserActivity.kt (internal)
+- التصميم الجديد في GeckoScreen: بطاقة الصفحة بزوايا دائرية تملأ الشاشة (GeckoView بخلفية TextureView ليعمل القص بالزوايا)، ولوحة سفلية (dock) فيها مقبض، أيقونة الموقع واسمه وحالته، زر تم، ثم رجوع وتحديث وسطر خصوصية
+- زر تم: يُغلق فقط عند وجود جلسة؛ بدونها يظهر تنبيه signin_finish_first، والضغط المطوّل يخرج دائمًا
+- حالات الصفحة: تحميل أول (بالتقدم من ProgressDelegate مع مهلة 12 ثانية احتياطية)، خطأ مع إعادة المحاولة (onPageStop مع success=false)، نجاح عند ظهور جلسة جديدة مع زر متابعة التصفح، وشريط تقدم رفيع أثناء التنقل
+- اللوحة تتوسع بالسحب للأعلى أو بالنقر على المقبض فتُظهر accounts_note وزر خروج وحذف (CookieStore.logout)
+- زر الرجوع في اللوحة وزر النظام: يغلق التوسع أولًا، ثم يرجع في السجل، ثم يغلق الشاشة (BackHandler)
+- نصوص جديدة في strings_signin.xml بالعربية والإنجليزية (مفاتيح signin_*)
+- لم يُبنَ المشروع هنا؛ الواجهة الوحيدة غير المتحقق منها: GeckoView.setViewBackend وBACKEND_TEXTURE_VIEW (موجودتان في GeckoView منذ الإصدار 77 بحسب علمي). إن فشل compileDebugKotlin أرسل اللوج
+

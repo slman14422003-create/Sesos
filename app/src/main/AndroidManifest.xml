@@ -53,10 +53,6 @@
         </activity>
 
         <activity
-            android:name=".LoginActivity"
-            android:exported="false" />
-
-        <activity
             android:name=".GeckoBrowserActivity"
             android:exported="false"
             android:configChanges="keyboard|keyboardHidden|mcc|mnc|orientation|screenSize|layoutDirection|locale|smallestScreenSize|screenLayout|uiMode" />

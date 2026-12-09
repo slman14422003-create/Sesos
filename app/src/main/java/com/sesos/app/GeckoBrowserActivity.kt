@@ -5,22 +5,30 @@ import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -30,32 +38,45 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.stringResource
-import com.sesos.app.ui.Corners
-import com.sesos.app.ui.CircleButton
-import com.sesos.app.ui.Spacing
-import com.sesos.app.ui.bounceClick
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.sesos.app.ui.CircleButton
+import com.sesos.app.ui.Corners
+import com.sesos.app.ui.Spacing
+import com.sesos.app.ui.bounceClick
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
-import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebExtension
+
+/** True when the page is a single video / reel / post that can be handed to the downloader. */
+internal fun looksLikeMedia(url: String): Boolean {
+    val u = url.lowercase()
+    return Regex("instagram\\.com/(p|reel|reels|tv)/").containsMatchIn(u) ||
+        Regex("facebook\\.com/(watch|reel|share/(v|r)/|[^/?]+/videos/|photo|permalink|story\\.php)").containsMatchIn(u) ||
+        Regex("(youtube\\.com/(watch|shorts)|youtu\\.be/)").containsMatchIn(u)
+}
 
 /** Shared GeckoView runtime + the bridge to the built-in extension (assets/sesos-ext). */
 object GeckoBridge {
@@ -138,24 +159,56 @@ class GeckoBrowserActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GeckoScreen(site: Site, startUrl: String?, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val runtime = remember { GeckoBridge.runtime(ctx) }
     LaunchedEffect(Unit) { GeckoBridge.ensureExtension(ctx) }
+
+    var progress by remember { mutableIntStateOf(0) }
+    var firstLoaded by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var canGoBack by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(false) }
+    var successShown by remember { mutableStateOf(true) }
+
     val session = remember {
-        GeckoSession().also {
-            it.open(runtime)
-            it.loadUri(startUrl ?: site.loginUrl)
+        GeckoSession().also { s ->
+            s.progressDelegate = object : GeckoSession.ProgressDelegate {
+                override fun onPageStart(gs: GeckoSession, url: String) { failed = false; progress = 5 }
+                override fun onPageStop(gs: GeckoSession, success: Boolean) {
+                    progress = 100
+                    if (success) firstLoaded = true else failed = true
+                }
+                override fun onProgressChange(gs: GeckoSession, p: Int) { progress = p }
+            }
+            s.navigationDelegate = object : GeckoSession.NavigationDelegate {
+                override fun onCanGoBack(gs: GeckoSession, value: Boolean) { canGoBack = value }
+            }
+            s.open(runtime)
+            s.loadUri(startUrl ?: site.loginUrl)
         }
     }
     DisposableEffect(session) { onDispose { session.close() } }
+    LaunchedEffect(Unit) { delay(12_000); firstLoaded = true }
 
     val url by GeckoBridge.url.collectAsState()
     val sessions by CookieStore.sessions.collectAsState()
-    var desktop by remember { mutableStateOf(false) }
     val signedIn = site.id in sessions
+    val initiallySignedIn = remember { site.id in CookieStore.sessions.value }
+    LaunchedEffect(signedIn) { if (!signedIn) successShown = true }
+    val showSuccess = signedIn && !initiallySignedIn && successShown
     val notSignedText = stringResource(R.string.not_signed_toast)
+    val finishFirstText = stringResource(R.string.signin_finish_first)
+
+    BackHandler {
+        when {
+            expanded -> expanded = false
+            canGoBack -> session.goBack()
+            else -> onClose()
+        }
+    }
 
     com.sesos.app.ui.SesosTheme {
         Column(
@@ -164,107 +217,31 @@ private fun GeckoScreen(site: Site, startUrl: String?, onClose: () -> Unit) {
                 .background(MaterialTheme.colorScheme.background)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
         ) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.sm),
-                verticalAlignment = Alignment.CenterVertically
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(start = Spacing.sm, end = Spacing.sm, top = Spacing.sm)
+                    .clip(RoundedCornerShape(Corners.card))
+                    .background(MaterialTheme.colorScheme.surface)
             ) {
-                CircleButton(onClick = onClose) {
-                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.close), modifier = Modifier.size(20.dp))
-                }
-                Spacer(Modifier.width(Spacing.md))
-                Column(Modifier.weight(1f)) {
-                    Text(site.label, style = MaterialTheme.typography.titleLarge)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(if (signedIn) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline)
-                        )
-                        Spacer(Modifier.width(Spacing.xs))
-                        Text(
-                            stringResource(if (signedIn) R.string.logged_in else R.string.logged_out),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(Corners.pill),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.bounceClick(onClose)
-                ) {
-                    Text(
-                        stringResource(R.string.done_action),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.padding(horizontal = Spacing.xl, vertical = Spacing.md)
-                    )
-                }
-            }
-
-            Surface(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.lg),
-                shape = RoundedCornerShape(Corners.pill),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Row(
-                    Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.xs),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CircleButton(
-                        onClick = { session.goBack() },
-                        background = Color.Transparent
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.nav_back),
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    CircleButton(
-                        onClick = { session.reload() },
-                        background = Color.Transparent
-                    ) {
-                        Icon(
-                            Icons.Filled.Refresh,
-                            contentDescription = stringResource(R.string.reload),
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    ToolChip(
-                        label = stringResource(if (desktop) R.string.mobile_mode else R.string.desktop_mode),
-                        selected = desktop,
-                        onClick = {
-                            desktop = !desktop
-                            session.settings.userAgentMode =
-                                if (desktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
-                            session.settings.viewportMode =
-                                if (desktop) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
-                            session.reload()
-                        }
-                    )
-                    ToolChip(
-                        label = "WebView",
-                        selected = false,
-                        onClick = {
-                            ctx.startActivity(Intent(ctx, LoginActivity::class.java).putExtra("site", site.name))
-                        }
-                    )
-                }
-            }
-
-            Spacer(Modifier.size(Spacing.sm))
-
-            Box(Modifier.weight(1f).fillMaxWidth()) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
-                    factory = { c -> GeckoView(c).also { it.setSession(session) } }
+                    factory = { c ->
+                        GeckoView(c).also {
+                            it.setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
+                            it.setSession(session)
+                        }
+                    }
                 )
+                if (firstLoaded && progress in 1..99) {
+                    LinearProgressIndicator(
+                        progress = { progress / 100f },
+                        modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter)
+                    )
+                }
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = looksLikeMedia(url),
+                    visible = looksLikeMedia(url) && !failed && !showSuccess,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(Spacing.lg),
                     enter = slideInVertically { it } + fadeIn(),
                     exit = slideOutVertically { it } + fadeOut()
@@ -291,16 +268,165 @@ private fun GeckoScreen(site: Site, startUrl: String?, onClose: () -> Unit) {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
                         ) {
-                            Icon(
-                                Icons.Filled.KeyboardArrowDown,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary
-                            )
+                            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
                             Text(
                                 stringResource(R.string.download_this),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onPrimary
                             )
+                        }
+                    }
+                }
+                if (!firstLoaded && !failed) {
+                    StatusPane {
+                        SiteAvatar(site.label, 56.dp)
+                        Text(stringResource(R.string.signin_opening, site.label), style = MaterialTheme.typography.bodyLarge)
+                        LinearProgressIndicator(Modifier.width(150.dp))
+                    }
+                }
+                if (failed) {
+                    StatusPane {
+                        Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(44.dp))
+                        Text(stringResource(R.string.signin_error_title), style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            stringResource(R.string.signin_error_body),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        Button(
+                            onClick = {
+                                failed = false
+                                progress = 5
+                                session.loadUri(url.ifBlank { startUrl ?: site.loginUrl })
+                            },
+                            shape = RoundedCornerShape(Corners.pill)
+                        ) { Text(stringResource(R.string.signin_retry)) }
+                    }
+                }
+                if (showSuccess) {
+                    StatusPane {
+                        Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(52.dp))
+                        Text(stringResource(R.string.signin_ok_title), style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            stringResource(R.string.signin_ok_body),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        TextButton(onClick = { successShown = false }) { Text(stringResource(R.string.signin_keep_browsing)) }
+                    }
+                }
+            }
+
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(Spacing.sm)
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures { _, dy ->
+                            if (dy < -8f) expanded = true else if (dy > 8f) expanded = false
+                        }
+                    },
+                shape = RoundedCornerShape(Corners.pill),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(Modifier.padding(start = Spacing.lg, end = Spacing.lg, bottom = Spacing.md)) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(22.dp)
+                            .clickable(onClickLabel = stringResource(R.string.signin_details)) { expanded = !expanded },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            Modifier
+                                .width(34.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.outlineVariant)
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SiteAvatar(site.label, 38.dp)
+                        Spacer(Modifier.width(Spacing.md))
+                        Column(Modifier.weight(1f)) {
+                            Text(site.label, style = MaterialTheme.typography.titleMedium)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(if (signedIn) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline)
+                                )
+                                Spacer(Modifier.width(Spacing.xs))
+                                Text(
+                                    stringResource(if (signedIn) R.string.logged_in else R.string.logged_out),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(Corners.pill))
+                                .background(if (signedIn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest)
+                                .combinedClickable(
+                                    role = Role.Button,
+                                    onClick = {
+                                        if (signedIn) onClose()
+                                        else Toast.makeText(ctx, finishFirstText, Toast.LENGTH_SHORT).show()
+                                    },
+                                    onLongClick = onClose
+                                )
+                        ) {
+                            Text(
+                                stringResource(R.string.done_action),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (signedIn) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = Spacing.xl, vertical = Spacing.md)
+                            )
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = Spacing.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+                    ) {
+                        CircleButton(onClick = { if (canGoBack) session.goBack() else onClose() }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.nav_back), modifier = Modifier.size(22.dp))
+                        }
+                        CircleButton(onClick = { session.reload() }) {
+                            Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.reload), modifier = Modifier.size(22.dp))
+                        }
+                        Row(Modifier.weight(1f).padding(start = Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Filled.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(Spacing.xs))
+                            Text(
+                                stringResource(R.string.signin_privacy),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    AnimatedVisibility(expanded) {
+                        Column(Modifier.fillMaxWidth().padding(top = Spacing.md), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                            Text(
+                                stringResource(R.string.accounts_note),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (signedIn) {
+                                TextButton(onClick = { CookieStore.logout(site) }) {
+                                    Text(stringResource(R.string.logout), color = MaterialTheme.colorScheme.error)
+                                }
+                            }
                         }
                     }
                 }
@@ -310,17 +436,21 @@ private fun GeckoScreen(site: Site, startUrl: String?, onClose: () -> Unit) {
 }
 
 @Composable
-private fun ToolChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(Corners.pill),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-        modifier = Modifier.bounceClick(onClick)
+private fun StatusPane(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).padding(Spacing.xxl),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Spacing.md, Alignment.CenterVertically),
+        content = content
+    )
+}
+
+@Composable
+private fun SiteAvatar(label: String, size: Dp) {
+    Box(
+        Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center
     ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.md)
-        )
+        Text(label.take(1), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
     }
 }

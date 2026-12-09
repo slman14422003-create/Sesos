@@ -2,8 +2,6 @@ package com.sesos.app
 
 import android.content.Context
 import android.net.Uri
-import android.webkit.CookieManager
-import android.webkit.WebSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -278,32 +276,6 @@ object CookieStore {
         synchronized(lock) { if (webDigest[site] == key && enc(site).exists()) return true }
         if (!store(site, text)) return false
         synchronized(lock) { webDigest[site] = key }
-        return true
-    }
-
-    /** Reads the WebView session, stores it encrypted, then optionally clears the WebView. */
-    fun saveFromWebView(site: Site, webUa: String? = null, clearWeb: Boolean = true): Boolean {
-        val cm = CookieManager.getInstance()
-        cm.flush()
-        val exp = System.currentTimeMillis() / 1000 + 365L * 24 * 3600
-        val sb = StringBuilder(HEADER)
-        val seen = HashSet<String>()
-        for ((url, domain) in site.cookieUrls) {
-            cm.getCookie(url)?.split(";")?.forEach { part ->
-                val kv = part.trim()
-                val i = kv.indexOf('=')
-                if (i > 0) {
-                    val name = kv.substring(0, i)
-                    val value = kv.substring(i + 1)
-                    if (seen.add("$domain|$name")) sb.append("$domain\tTRUE\t/\tTRUE\t$exp\t$name\t$value\n")
-                }
-            }
-        }
-        // only overwrite the stored session when the browser really is logged in
-        if (!storeIfChanged(site, sb.toString())) return false
-        // keep the same browser fingerprint when yt-dlp uses this session
-        saveUserAgent(webUa ?: WebSettings.getDefaultUserAgent(appCtx))
-        if (clearWeb) cm.removeAllCookies(null)
         return true
     }
 

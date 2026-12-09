@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="signin_opening">جارٍ فتح %1$s</string>
+    <string name="signin_error_title">تعذّر تحميل الصفحة</string>
+    <string name="signin_error_body">تحقق من الاتصال بالإنترنت</string>
+    <string name="signin_retry">إعادة المحاولة</string>
+    <string name="signin_ok_title">تم تسجيل الدخول</string>
+    <string name="signin_ok_body">يمكنك الرجوع وبدء التنزيل</string>
+    <string name="signin_keep_browsing">متابعة التصفح</string>
+    <string name="signin_privacy">الجلسة تبقى داخل التطبيق</string>
+    <string name="signin_finish_first">أكمل تسجيل الدخول أولًا، أو اضغط مطولًا للخروج</string>
+    <string name="signin_details">تفاصيل الحساب</string>
+</resources>
