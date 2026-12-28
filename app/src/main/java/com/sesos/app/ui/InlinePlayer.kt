@@ -17,6 +17,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,9 +60,8 @@ import coil.compose.AsyncImage
 import com.sesos.app.AppSettings
 import com.sesos.app.NetworkMonitor
 import com.sesos.app.PreviewSelector
-import com.sesos.app.QualityGovernor
+import com.sesos.app.PreviewPolicy
 import com.sesos.app.StreamSource
-import kotlinx.coroutines.delay
 import com.sesos.app.Engine
 import com.sesos.app.MediaInfo
 import com.sesos.app.R
@@ -85,7 +87,7 @@ internal fun InlinePlayer(
     val dataSaver by AppSettings.dataSaver.collectAsState()
     val everReady = remember { BooleanArray(1) }
 
-    // one meter for the whole app: the player feeds it, and Engine.targetHeight() reads it for the next preview
+    // one meter for the whole app: the player feeds it, and Engine.targetHeight() reads it
     val meter = remember { DefaultBandwidthMeter.getSingletonInstance(ctx) }
     val http = remember {
         DefaultHttpDataSource.Factory()
@@ -104,7 +106,7 @@ internal fun InlinePlayer(
             .apply {
                 trackSelectionParameters = trackSelectionParameters.buildUpon()
                     .setViewportSizeToPhysicalDisplaySize(ctx, true)
-                    .setMaxVideoSize(Int.MAX_VALUE, Engine.targetHeight())
+                    .setMaxVideoSize(Int.MAX_VALUE, PreviewPolicy.DEFAULT_HEIGHT)
                     .build()
                 playWhenReady = true
             }
@@ -149,33 +151,17 @@ internal fun InlinePlayer(
         return DefaultMediaSourceFactory(http).createMediaSource(b.build())
     }
 
+    var cap by remember(info.pageUrl) { mutableStateOf(PreviewPolicy.DEFAULT_HEIGHT) }
+    var menu by remember { mutableStateOf(false) }
+    val heights = remember(info.previews) { info.previews.map { it.height }.filter { it > 0 }.distinct().sorted() }
+
     LaunchedEffect(info.stream, gen) {
-        val st = info.stream ?: return@LaunchedEffect
+        val st = PreviewSelector.choose(info.previews, cap)?.stream ?: info.stream ?: return@LaunchedEffect
         ready = false
         everReady[0] = false
         current = st
         exo.setMediaSource(sourceFor(st))
         exo.prepare()
-    }
-
-    // Watches the measured speed once a second. HLS/DASH adapt by themselves, so only their ceiling moves; a plain
-    // file is swapped for a lighter or better one taken from the streams the single analysis already found.
-    LaunchedEffect(exo, info.previews) {
-        var policy = Engine.policyCap()
-        var gov = QualityGovernor(policy, Engine.targetHeight())
-        while (true) {
-            delay(1_000)
-            if (exo.playbackState == Player.STATE_IDLE || exo.playbackState == Player.STATE_ENDED) continue
-            val p = Engine.policyCap()
-            if (p != policy) {
-                policy = p
-                gov = QualityGovernor(policy, minOf(gov.cap, policy))
-                applyCap(exo, info, current, gov.cap, ::sourceFor) { current = it }
-            }
-            val rebuffering = everReady[0] && exo.playbackState == Player.STATE_BUFFERING
-            val changed = gov.onSample(meter.bitrateEstimate, rebuffering) ?: continue
-            applyCap(exo, info, current, changed, ::sourceFor) { current = it }
-        }
     }
 
     Box(
@@ -198,17 +184,30 @@ internal fun InlinePlayer(
             }
         )
         if (ready && !failed && playingHeight > 0) {
-            Text(
-                "${playingHeight}p" + if (dataSaver) " · Data Saver" else "",
-                color = Color.White,
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(Spacing.sm)
-                    .clip(RoundedCornerShape(Corners.sm))
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .padding(horizontal = Spacing.sm, vertical = 2.dp)
-            )
+            Box(Modifier.align(Alignment.TopStart).padding(Spacing.sm)) {
+                Text(
+                    "${playingHeight}p ▾" + if (dataSaver) " · Data Saver" else "",
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(Corners.sm))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .clickable { menu = true }
+                        .padding(horizontal = Spacing.md, vertical = Spacing.sm)
+                )
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    heights.forEach { h ->
+                        DropdownMenuItem(
+                            text = { Text(if (h == cap) "${h}p ✓" else "${h}p") },
+                            onClick = {
+                                menu = false
+                                cap = h
+                                applyCap(exo, info, current, h, ::sourceFor) { current = it }
+                            }
+                        )
+                    }
+                }
+            }
         }
         if (!ready || failed) {
             AsyncImage(

@@ -534,7 +534,7 @@ object Engine {
             hasVideo = hasV,
             hasAudio = hasA || hasV,
             imageUrl = if (!hasV && !hasA) thumb else null,
-            stream = if (hasV) PreviewSelector.choose(previews, targetHeight())?.stream else null,
+            stream = if (hasV) PreviewSelector.choose(previews, PreviewPolicy.DEFAULT_HEIGHT)?.stream else null,
             options = if (hasV) buildOptions(jo, heights, duration) else emptyList(),
             previews = previews,
             compatHidden = compatHidden
@@ -672,6 +672,13 @@ object Engine {
         var lastEta = -1L
         val progress: (Float) -> Unit = { p ->
             if (p >= 1f || p - lastSent >= 0.01f) { lastSent = p; onEta(lastEta); onProgress(p) }
+        }
+
+        val tools = Automation.prefs(appCtx!!)
+        val extras = tools.getBoolean("metadata", false) ||
+            (kind == Kind.VIDEO && (tools.getBoolean("subtitles", false) || tools.getBoolean("sponsor", false)))
+        if (!all && !extras && isYoutube(info.pageUrl)) {
+            FastDownload.run(id, info, kind, height, tmpDir, onEta, progress)?.let { return@withContext it }
         }
 
         val clients: List<String?> = if (isYoutube(info.pageUrl)) orderedClients() else listOf(null)

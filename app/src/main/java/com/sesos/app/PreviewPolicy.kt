@@ -92,6 +92,7 @@ object PreviewSelector {
 object PreviewPolicy {
     val LADDER = intArrayOf(240, 360, 480, 720, 1080)
     const val SMALL_SCREEN_DP = 600
+    const val DEFAULT_HEIGHT = 360
     const val SMALL_SCREEN_CAP = 480
     const val MOBILE_CAP = 480
     const val DATA_SAVER_CAP = 360

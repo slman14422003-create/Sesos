@@ -48,6 +48,8 @@ object FastYoutube {
             .getOrNull()
     }
 
+    fun streams(url: String): StreamInfo? = attempt { StreamInfo.getInfo(ServiceList.YouTube, url) }
+
     private val videoId = Regex("(?:v=|youtu\\.be/|/shorts/)([A-Za-z0-9_-]{11})")
 
     private fun <T> attempt(block: () -> T): T? = runCatching {
@@ -131,7 +133,7 @@ object FastYoutube {
                 previews.add(PreviewCandidate(it.height, StreamSource(it.content, audio.content), false))
             }
         }
-        val first = previews.firstOrNull() ?: return null
+        val first = PreviewSelector.choose(previews, PreviewPolicy.DEFAULT_HEIGHT) ?: return null
 
         val audioBytes = audio?.itagItem?.contentLength?.takeIf { it > 0 } ?: 0L
         val options = (videoOnly + muxed).filter { !compat || usable(it) }
