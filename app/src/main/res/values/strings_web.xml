@@ -1,0 +1,7 @@
+<resources>
+    <string name="web_import">استيراد cookies.txt</string>
+    <string name="web_done">تم تسجيل الدخول</string>
+    <string name="web_blocked">الموقع يمنع تسجيل الدخول من المتصفح المدمج. استورد ملف cookies.txt.</string>
+    <string name="web_no_session">لم يتم العثور على جلسة صالحة.</string>
+    <string name="web_quick">Sesos سريع</string>
+</resources>

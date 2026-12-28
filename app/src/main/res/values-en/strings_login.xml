@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="login_not_logged_in_public">Not signed in, the download will be attempted as public content</string>
+    <string name="login_session_imported">Session imported</string>
+    <string name="login_file_no_session">The file does not contain a %1$s session</string>
+    <string name="login_text_no_session">The text does not contain a %1$s session</string>
+    <string name="login_save">Save</string>
+    <string name="login_from_clipboard">From clipboard</string>
+    <string name="login_cancel">Cancel</string>
+    <string name="login_paste_cookies_title">Paste cookies</string>
+    <string name="login_cookies_hint">JSON, Netscape or name=value; ...</string>
+    <string name="login_open_browser">Open browser</string>
+    <string name="login_no_browser">No browser found</string>
+    <string name="login_external_title">Sign in from an external browser</string>
+    <string name="login_external_body">The most reliable free method right now:\n1) Install Firefox for Android and add the Cookie-Editor extension.\n2) Sign in to %1$s from Firefox (or via Facebook).\n3) Open Cookie-Editor → Export → JSON (it is copied to the clipboard).\n4) Come back here and tap \"Paste\", then \"From clipboard\", then \"Save\".</string>
+    <string name="login_download_video">Download this video</string>
+    <string name="login_mobile">Mobile</string>
+    <string name="login_desktop">Desktop</string>
+    <string name="login_session_saved">Session saved securely on your device</string>
+    <string name="login_still_not_logged_in">You are still not signed in, please finish signing in first</string>
+    <string name="login_done">Signed in</string>
+    <string name="login_external_browser">External browser</string>
+    <string name="login_file">File</string>
+    <string name="login_paste">Paste</string>
+    <string name="login_webview_version">WebView: %1$s</string>
+    <string name="login_js_error">JS: %1$s</string>
+    <string name="login_error_load">Error %1$d: %2$s\n%3$s</string>
+    <string name="login_error_http">HTTP %1$d from %2$s</string>
+    <string name="login_error_ssl">SSL certificate error — check the date and time on your phone</string>
+</resources>

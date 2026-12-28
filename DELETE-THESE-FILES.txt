@@ -1,0 +1,3 @@
+app/src/main/java/com/sesos/app/LoginActivity.kt
+app/src/main/res/values/strings_login.xml
+app/src/main/res/values-en/strings_login.xml
