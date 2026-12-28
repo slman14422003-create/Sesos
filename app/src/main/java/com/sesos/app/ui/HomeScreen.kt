@@ -1,4 +1,6 @@
 package com.sesos.app.ui
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.draw.clipToBounds
 
 import com.sesos.app.LoginLauncher
 import android.content.Intent
@@ -201,8 +203,9 @@ fun HomeScreen(vm: MainViewModel, s: SearchViewModel) {
 }
 
 /**
- * Landing layout: logo on top, the search bar in the middle of the screen, the quick start below it
- * (how it works, quick sites, recent searches, categories). The block under the bar scrolls on its own.
+ * Landing layout: logo on top, search bar under it, the quick start below (how it works, quick sites, recent
+ * searches, categories) in its own scrolling block. With the keyboard open the logo folds away and the search bar
+ * moves up to the top of the screen, so the block under the bar takes all the room that is left.
  */
 @Composable
 private fun HomeIdle(
@@ -213,11 +216,29 @@ private fun HomeIdle(
     onPaste: () -> Unit,
     onGo: () -> Unit
 ) {
-    // with the keyboard open there is no room for the logo: the bar moves up and the rest scrolls
     val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    Column(Modifier.fillMaxSize().padding(horizontal = Spacing.lg)) {
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-            if (!imeOpen) HeroLogo()
+    // 0 = logo shown, 1 = folded away; animated so the bar glides up instead of jumping
+    val fold by animateFloatAsState(
+        targetValue = if (imeOpen) 1f else 0f,
+        animationSpec = LocalMotionPolicy.current.spec(Motion.Normal),
+        label = "heroFold"
+    )
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = Spacing.lg)
+            .padding(top = if (imeOpen) Spacing.sm else 0.dp)
+    ) {
+        // weight never reaches zero (it must stay positive), so the logo area folds to a sliver
+        Box(
+            Modifier
+                .weight(1f - 0.999f * fold)
+                .fillMaxWidth()
+                .clipToBounds()
+                .graphicsLayer { alpha = 1f - fold },
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            HeroLogo()
         }
         SearchBar(
             value = s.text,
