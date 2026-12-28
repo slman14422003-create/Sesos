@@ -111,7 +111,7 @@ androidComponents {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.4")
-    implementation("com.github.teamnewpipe:NewPipeExtractor:v0.26.1")
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")
 
     implementation(platform("androidx.compose:compose-bom:2024.10.01"))
     implementation("androidx.compose.ui:ui")

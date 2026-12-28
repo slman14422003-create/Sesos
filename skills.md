@@ -302,3 +302,7 @@
 - نصوص جديدة في strings_signin.xml بالعربية والإنجليزية (مفاتيح signin_*)
 - لم يُبنَ المشروع هنا؛ الواجهة الوحيدة غير المتحقق منها: GeckoView.setViewBackend وBACKEND_TEXTURE_VIEW (موجودتان في GeckoView منذ الإصدار 77 بحسب علمي). إن فشل compileDebugKotlin أرسل اللوج
 
+
+## إصلاح فشل CI: تعذر العثور على NewPipeExtractor v0.26.1
+- app/build.gradle.kts: المجموعة أصبحت com.github.TeamNewPipe (حالة الأحرف) والإصدار v0.26.5
+- لم يُبنَ المشروع محلياً (لا شبكة)؛ التحقق عبر GitHub Actions، وإن فشل أرسل اللوج
