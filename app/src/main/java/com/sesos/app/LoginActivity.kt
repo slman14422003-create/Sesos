@@ -76,7 +76,11 @@ class LoginActivity : ComponentActivity() {
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.allowFileAccess = false
+        settings.allowContentAccess = false
         webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                request.url.scheme != "https"
+
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                 if ("disallowed_useragent" in url || "/signin/rejected" in url) blocked = true
             }
@@ -138,6 +142,7 @@ class LoginActivity : ComponentActivity() {
     override fun onDestroy() {
         web?.destroy()
         web = null
+        if (isFinishing) WebCookies.clear()
         super.onDestroy()
     }
 

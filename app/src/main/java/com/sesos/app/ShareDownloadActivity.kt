@@ -43,7 +43,6 @@ class ShareDownloadActivity : ComponentActivity() {
 
     private fun handle(i: Intent?) {
         val text = i?.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
-        if (i?.component?.className?.endsWith(".QuickShare") == true) vm.quickDownload(text)
-        else vm.onSharedUrl(text)
+        vm.onSharedUrl(text)
     }
 }

@@ -253,17 +253,30 @@ object Engine {
     private const val DESKTOP_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
-    /** Last resort for Facebook: read the direct video address straight out of the page the signed-in user sees. */
-    private fun fbScrape(url: String): MediaInfo? {
-        return try {
-            val page = fbNormalize(url)
-            val conn = (URL(page).openConnection() as HttpURLConnection).apply {
+    private fun openFacebook(start: String): HttpURLConnection? {
+        var next = URL(start)
+        repeat(5) {
+            if (next.protocol != "https" || Site.forUrl(next.toString()) != Site.FACEBOOK) return null
+            val c = (next.openConnection() as HttpURLConnection).apply {
                 setRequestProperty("User-Agent", DESKTOP_UA)
                 setRequestProperty("Accept-Language", "en-US,en;q=0.9")
                 CookieStore.cookieHeader(Site.FACEBOOK)?.let { setRequestProperty("Cookie", it) }
                 connectTimeout = 10_000; readTimeout = 12_000
-                instanceFollowRedirects = true
+                instanceFollowRedirects = false
             }
+            if (c.responseCode !in 300..399) return c
+            val location = c.getHeaderField("Location") ?: return null
+            c.disconnect()
+            next = URL(next, location)
+        }
+        return null
+    }
+
+    /** Last resort for Facebook: read the direct video address straight out of the page the signed-in user sees. */
+    private fun fbScrape(url: String): MediaInfo? {
+        return try {
+            val page = fbNormalize(url)
+            val conn = openFacebook(page) ?: return null
             val html = conn.inputStream.use { readCapped(it, 3_000_000) }
             fun grab(key: String): String? {
                 val m = Regex("\"$key\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(html) ?: return null
@@ -314,6 +327,7 @@ object Engine {
         synchronized(infoCache) { infoCache.remove(url) }
         extractions.invalidate(url)
         clearInfo(url)
+        FastYoutube.forget(url)
     }
 
     fun rotateClient() {
@@ -678,7 +692,7 @@ object Engine {
         val extras = tools.getBoolean("metadata", false) ||
             (kind == Kind.VIDEO && (tools.getBoolean("subtitles", false) || tools.getBoolean("sponsor", false)))
         if (!all && !extras && isYoutube(info.pageUrl)) {
-            FastDownload.run(id, info, kind, height, tmpDir, onEta, progress)?.let { return@withContext it }
+            FastDownload.run(id, info, kind, height, tmpDir, { lastEta = it }, progress)?.let { return@withContext it }
         }
 
         val clients: List<String?> = if (isYoutube(info.pageUrl)) orderedClients() else listOf(null)
@@ -791,7 +805,7 @@ object Engine {
     }.sortedBy { it.name }
 
     private fun downloadImage(info: MediaInfo, tmpDir: File, onProgress: (Float) -> Unit): File {
-        val src = info.imageUrl ?: throw IllegalStateException("no image url")
+        val src = info.imageUrl?.takeIf { UrlUtils.isSafe(it) } ?: throw IllegalStateException("no image url")
         val conn = (URL(src).openConnection() as HttpURLConnection).apply {
             setRequestProperty("User-Agent", UA)
             connectTimeout = 15000; readTimeout = 30000

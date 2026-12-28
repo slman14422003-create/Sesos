@@ -19,10 +19,20 @@ object UrlUtils {
     /** Only public http(s) hosts: no local/private network addresses, no credentials in the URL. */
     fun isSafe(u: String): Boolean = try {
         val uri = URI(u)
-        val host = uri.host?.lowercase()
+        val host = uri.host?.lowercase()?.trimEnd('.')
         uri.scheme?.lowercase() in setOf("http", "https") && !host.isNullOrBlank() &&
-            uri.userInfo == null && !privateHost.matches(host) && u.length <= 2048
+            uri.userInfo == null && !privateHost.matches(host) && !disguisedIp(host) && u.length <= 2048
     } catch (_: Exception) { false }
+
+    private val numericHost = Regex("^(0x[0-9a-f]+|\\d+)(\\.(0x[0-9a-f]+|\\d+))*$")
+
+    private fun disguisedIp(host: String): Boolean {
+        if (!numericHost.matches(host)) return false
+        val parts = host.split('.')
+        if (parts.size != 4 || parts.any { it.startsWith("0x") || (it.length > 1 && it.startsWith("0")) }) return true
+        val n = parts.map { it.toIntOrNull() ?: return true }
+        return n.any { it > 255 } || n[0] >= 224 || (n[0] == 100 && n[1] in 64..127)
+    }
 
     fun safeName(s: String): String =
         s.replace(Regex("[\\\\/:*?\"<>|\\n\\r]"), "_").replace("..", "_").trim().take(80).ifBlank { "sesos" }

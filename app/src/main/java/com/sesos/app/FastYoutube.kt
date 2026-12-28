@@ -48,9 +48,34 @@ object FastYoutube {
             .getOrNull()
     }
 
-    fun streams(url: String): StreamInfo? = attempt { StreamInfo.getInfo(ServiceList.YouTube, url) }
+    private const val CACHE_MS = 10 * 60_000L
 
-    private val videoId = Regex("(?:v=|youtu\\.be/|/shorts/)([A-Za-z0-9_-]{11})")
+    private val cache = object : LinkedHashMap<String, Pair<Long, StreamInfo>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, StreamInfo>>?) = size > 20
+    }
+
+    fun canonical(url: String): String =
+        videoId.find(url)?.let { "https://www.youtube.com/watch?v=${it.groupValues[1]}" } ?: url
+
+    fun forget(url: String) {
+        synchronized(cache) { cache.remove(canonical(url)) }
+    }
+
+    private fun extract(url: String): StreamInfo {
+        val key = canonical(url)
+        synchronized(cache) {
+            cache[key]?.let { (at, info) -> if (System.currentTimeMillis() - at < CACHE_MS) return info }
+        }
+        ready
+        val info = runCatching { StreamInfo.getInfo(ServiceList.YouTube, key) }
+            .getOrElse { if (it is java.io.IOException) StreamInfo.getInfo(ServiceList.YouTube, key) else throw it }
+        synchronized(cache) { cache[key] = System.currentTimeMillis() to info }
+        return info
+    }
+
+    fun streams(url: String): StreamInfo? = attempt { extract(url) }
+
+    private val videoId = Regex("(?:[?&]v=|youtu\\.be/|/shorts/|/live/|/embed/)([A-Za-z0-9_-]{11})")
 
     private fun <T> attempt(block: () -> T): T? = runCatching {
         ready
@@ -113,8 +138,7 @@ object FastYoutube {
     }
 
     private fun load(url: String, compat: Boolean): MediaInfo? {
-        ready
-        val s = StreamInfo.getInfo(ServiceList.YouTube, url)
+        val s = extract(url)
         val audio = s.audioStreams.filter { it.isUrl && it.codec.orEmpty().startsWith("mp4a") }
             .maxByOrNull { it.averageBitrate }
         val muxed = s.videoStreams.filter { it.isUrl }

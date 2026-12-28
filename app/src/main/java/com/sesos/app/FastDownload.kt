@@ -12,7 +12,6 @@ import java.net.URL
 import java.nio.ByteBuffer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
@@ -21,7 +20,7 @@ import org.schabi.newpipe.extractor.stream.VideoStream
 
 object FastDownload {
     private const val UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
-    private const val CHUNK = 2L * 1024 * 1024
+    private const val CHUNK = 1L * 1024 * 1024
     private const val PARALLEL = 4
 
     private class Rejected(code: Int) : IOException("HTTP $code")
@@ -32,39 +31,60 @@ object FastDownload {
         id: String, info: MediaInfo, kind: Kind, height: Int?, tmpDir: File,
         onEta: (Long) -> Unit, onProgress: (Float) -> Unit
     ): List<File>? {
+        repeat(2) {
+            try {
+                return attempt(id, info, kind, height, tmpDir, onEta, onProgress)
+            } catch (e: Rejected) {
+                DLog.w("fast download link rejected id=$id ${e.message}")
+                FastYoutube.forget(info.pageUrl)
+            }
+        }
+        discard(tmpDir)
+        return null
+    }
+
+    private fun discard(dir: File) {
+        dir.listFiles()?.filter { it.name.endsWith(".fast.part") }?.forEach { it.delete() }
+    }
+
+    private suspend fun attempt(
+        id: String, info: MediaInfo, kind: Kind, height: Int?, tmpDir: File,
+        onEta: (Long) -> Unit, onProgress: (Float) -> Unit
+    ): List<File>? {
         val s = FastYoutube.streams(info.pageUrl) ?: return null
         val sources = pick(s, kind, height, tmpDir) ?: return null
-        return try {
-            val totals = sources.map { total(it.url) }
-            val all = totals.sum()
-            var before = 0L
-            val started = System.currentTimeMillis()
-            var first = -1L
-            sources.forEachIndexed { i, src ->
-                fetch(id, src, totals[i]) { have ->
-                    val done = before + have
-                    if (first < 0L) first = done
-                    val speed = (done - first) * 1000 / (System.currentTimeMillis() - started).coerceAtLeast(1L)
-                    if (speed > 0L) onEta((all - done) / speed)
-                    onProgress((done.toFloat() / all).coerceIn(0f, 0.99f))
-                }
-                before += totals[i]
+        val totals = sources.map { total(it.url) }
+        val all = totals.sum()
+        var before = 0L
+        val started = System.currentTimeMillis()
+        var first = -1L
+        sources.forEachIndexed { i, src ->
+            fetch(id, src, totals[i]) { have ->
+                val done = before + have
+                if (first < 0L) first = done
+                val speed = (done - first) * 1000 / (System.currentTimeMillis() - started).coerceAtLeast(1L)
+                if (speed > 0L) onEta((all - done) / speed)
+                onProgress((done.toFloat() / all).coerceIn(0f, 0.99f))
             }
-            val name = "${UrlUtils.safeName(s.name).take(70)} [${s.id}]"
-            val out = File(tmpDir, name + if (kind == Kind.VIDEO) ".mp4" else ".m4a")
-            if (sources.size == 2) {
-                merge(sources[0].part, sources[1].part, out)
-                sources.forEach { it.part.delete() }
-            } else if (!sources[0].part.renameTo(out)) {
-                throw IOException("rename failed")
-            }
-            onProgress(1f)
-            listOf(out)
-        } catch (e: Rejected) {
-            DLog.w("fast download rejected id=$id ${e.message}")
-            sources.forEach { it.part.delete() }
-            null
+            before += totals[i]
         }
+        val name = "${UrlUtils.safeName(s.name).take(70)} [${s.id}]"
+        val out = File(tmpDir, name + if (kind == Kind.VIDEO) ".mp4" else ".m4a")
+        if (sources.size == 2) {
+            try {
+                merge(sources[0].part, sources[1].part, out)
+            } catch (e: Exception) {
+                DLog.w("fast merge failed id=$id ${e.javaClass.simpleName}")
+                out.delete()
+                discard(tmpDir)
+                return null
+            }
+            sources.forEach { it.part.delete() }
+        } else if (!sources[0].part.renameTo(out)) {
+            throw IOException("rename failed")
+        }
+        onProgress(1f)
+        return listOf(out)
     }
 
     private fun pick(s: StreamInfo, kind: Kind, height: Int?, dir: File): List<Src>? {
@@ -140,12 +160,13 @@ object FastDownload {
                         .map { have + it * CHUNK }
                         .filter { it < total }
                         .map { from -> async(Dispatchers.IO) { chunk(src.url, from, minOf(from + CHUNK, total) - 1) } }
-                        .awaitAll()
-                }.forEach {
-                    out.write(it)
-                    have += it.size
+                        .forEach {
+                            val bytes = it.await()
+                            out.write(bytes)
+                            have += bytes.size
+                            onBytes(have)
+                        }
                 }
-                onBytes(have)
             }
         }
         checkStop(id)

@@ -119,6 +119,7 @@ fun SharePopup(vm: MainViewModel, onClose: () -> Unit) {
     val err = vm.error
 
     SesosTheme {
+        MobileDataDialog(vm)
         Box(
             Modifier
                 .fillMaxSize()
@@ -176,8 +177,15 @@ fun SharePopup(vm: MainViewModel, onClose: () -> Unit) {
                                 ctx.startActivity(Intent(ctx, MainActivity::class.java))
                                 dismiss()
                             }
-                            info != null && !vm.loading -> OptionsBlock(info, vm)
-                            else -> Busy(stringResource(R.string.analyzing))
+                            else -> {
+                                Button(
+                                    onClick = { vm.quickDownload(vm.url) },
+                                    shape = RoundedCornerShape(Corners.pill),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = MinTouch)
+                                ) { Text(stringResource(R.string.quick_download)) }
+                                if (info != null && !vm.loading) OptionsBlock(info, vm)
+                                else Busy(stringResource(R.string.analyzing))
+                            }
                         }
                     }
                 }
@@ -224,7 +232,6 @@ private fun ErrorBlock(message: String, onClose: () -> Unit, onOpenApp: () -> Un
 
 @Composable
 private fun OptionsBlock(info: MediaInfo, vm: MainViewModel) {
-    MobileDataDialog(vm)
     fun start(kind: Kind, h: Int? = null) {
         vm.download(kind, h)
     }
@@ -305,6 +312,11 @@ private fun ProgressBlock(item: DownloadItem?, onClose: () -> Unit, onRetry: () 
                     stringResource(R.string.phase_converting_note),
                     style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant
                 )
+                OutlinedButton(
+                    onClick = onClose,
+                    shape = RoundedCornerShape(Corners.pill),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = MinTouch)
+                ) { Text(stringResource(R.string.hide_background)) }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(pct, style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f))
                     TextButton(onClick = { DownloadService.cancel(item.id) }, modifier = Modifier.heightIn(min = MinTouch)) {

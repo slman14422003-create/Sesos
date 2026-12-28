@@ -62,6 +62,7 @@ enum class Site(
 object CookieStore {
     private const val HEADER = "# Netscape HTTP Cookie File\n"
     private const val SHRED_GRACE_MS = 5_000L
+    private const val MAX_IMPORT_BYTES = 2 * 1024 * 1024
 
     private lateinit var dir: File
     private lateinit var tmpDir: File
@@ -281,11 +282,22 @@ object CookieStore {
 
     /** Import a cookies.txt (keeps only lines of this site's own domains). */
     fun importFile(ctx: Context, site: Site, uri: Uri): Boolean {
-        val text = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: return false
+        val bytes = ctx.contentResolver.openInputStream(uri)?.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8 * 1024)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                if (out.size() + n > MAX_IMPORT_BYTES) return false
+                out.write(buffer, 0, n)
+            }
+            out.toByteArray()
+        } ?: return false
+        val text = bytes.toString(Charsets.UTF_8)
         val kept = text.lines().filter { line ->
             line.startsWith("# Netscape") ||
                 (line.isNotBlank() && (!line.startsWith("#") || line.startsWith("#HttpOnly_")) &&
-                    site.domainKeys.any { line.substringBefore('\t').contains(it) })
+                    NetscapeCookies.matches(line.substringBefore('\t').removePrefix("#HttpOnly_"), site.domainKeys))
         }
         val out = (if (kept.firstOrNull()?.startsWith("# Netscape") == true) kept else listOf("# Netscape HTTP Cookie File") + kept)
             .joinToString("\n") + "\n"
@@ -305,7 +317,7 @@ object CookieStore {
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
                     val domain = o.optString("domain")
-                    if (domain.isBlank() || site.domainKeys.none { domain.contains(it) }) continue
+                    if (domain.isBlank() || !NetscapeCookies.matches(domain, site.domainKeys)) continue
                     val exp = if (o.has("expirationDate")) o.optDouble("expirationDate").toLong()
                     else System.currentTimeMillis() / 1000 + 365L * 24 * 3600
                     val prefix = if (o.optBoolean("httpOnly")) "#HttpOnly_" else ""
@@ -316,7 +328,7 @@ object CookieStore {
         } else if (text.contains('\t')) {
             text.lines().forEach { line ->
                 if (line.isNotBlank() && (!line.startsWith("#") || line.startsWith("#HttpOnly_")) &&
-                    site.domainKeys.any { line.substringBefore('\t').contains(it) }) out.append(line).append('\n')
+                    NetscapeCookies.matches(line.substringBefore('\t').removePrefix("#HttpOnly_"), site.domainKeys)) out.append(line).append('\n')
             }
         } else {
             val exp = System.currentTimeMillis() / 1000 + 365L * 24 * 3600

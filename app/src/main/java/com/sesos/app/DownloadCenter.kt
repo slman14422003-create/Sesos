@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -434,6 +435,16 @@ object DownloadCenter {
                 DLog.e("recovery failed", t)
             }
         }
+    }
+
+    /** Brings back a failed row that already left the list, so its notification can still retry it. */
+    suspend fun restore(id: String): DownloadItem? {
+        get(id)?.let { return it }
+        val a = app ?: return null
+        val row = withContext(Dispatchers.IO) { DownloadDb.get(a).dao().all().firstOrNull { it.id == id } } ?: return null
+        if (row.status != Status.ERROR.name) return null
+        insertOrRequeue(row.toItem())
+        return get(id)
     }
 
     private fun insertOrRequeue(item: DownloadItem) {

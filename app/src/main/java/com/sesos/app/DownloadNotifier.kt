@@ -180,5 +180,6 @@ object DownloadNotifier {
             .setContentText(LocaleHelper.wrap(ctx).getString(R.string.notif_failed))
             .setContentIntent(openApp(ctx))
             .setAutoCancel(true)
+            .addAction(0, LocaleHelper.wrap(ctx).getString(R.string.retry), action(ctx, d.id, NotificationActionReceiver.RETRY))
             .build()
 }

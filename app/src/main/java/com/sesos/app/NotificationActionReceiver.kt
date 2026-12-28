@@ -18,6 +18,11 @@ class NotificationActionReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.Main).launch {
             try {
                 // a fresh process has to restore the queue before it knows this id
+                if (action == RETRY) {
+                    val item = DownloadCenter.restore(id)
+                    if (item?.status == Status.ERROR) DownloadService.retry(app, item)
+                    return@launch
+                }
                 if (DownloadCenter.get(id) == null) {
                     DownloadCenter.recoverInterrupted()
                     withTimeoutOrNull(5_000) { while (DownloadCenter.get(id) == null) delay(100) }
@@ -38,6 +43,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        const val RETRY = "com.sesos.app.RETRY"
         const val PAUSE = "com.sesos.app.PAUSE"
         const val RESUME = "com.sesos.app.RESUME"
         const val CANCEL = "com.sesos.app.CANCEL"

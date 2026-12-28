@@ -185,7 +185,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         resetForNewVideo()
         val u = UrlUtils.extract(shared) ?: run { error = str(R.string.invalid_url); return }
         url = u
-        val stub = MediaInfo(u, Uri.parse(u).host ?: u, null, null, 0, emptyList(), true, true, null)
+        val stub = MediaInfo(u, info?.takeIf { it.pageUrl == u }?.title ?: Uri.parse(u).host ?: u, null, null, 0, emptyList(), true, true, null)
         guardMobile(1, 0L, false) { policy ->
             val id = DownloadService.start(getApplication(), stub, Kind.VIDEO, 720, false, netPolicy = policy)
             CodecPolicy.forceCompat(id)

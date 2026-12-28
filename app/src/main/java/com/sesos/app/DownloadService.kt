@@ -149,7 +149,22 @@ class DownloadService : Service() {
                 }
             }
         }
+        val wakeLock = getSystemService(android.os.PowerManager::class.java)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "sesos:download")
         try {
+            wakeLock.acquire(3 * 60 * 60_000L)
+            if (!req.all && req.kind != Kind.IMAGE && info.directUrl == null && Site.forUrl(info.pageUrl) == Site.FACEBOOK) {
+                try {
+                    val page = Engine.analyze(info.pageUrl)
+                    info = info.copy(pageUrl = page.pageUrl, directUrl = page.directUrl, title = page.title)
+                    DownloadCenter.update(id) { it.copy(title = page.title) }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    DLog.w("facebook pre-analysis failed id=$id ${t.javaClass.simpleName}")
+                }
+                checkNotCanceled(id)
+            }
             if (ExpiringUrl.isExpired(info.directUrl)) {
                 DLog.w("direct url already expired id=$id, extracting again")
                 info = info.copy(directUrl = null)
@@ -197,6 +212,15 @@ class DownloadService : Service() {
                             // retry once with H.264 + AAC only, from scratch (the earlier parts are another format)
                             CodecPolicy.forceCompat(id)
                             if (tmp.exists()) tmp.deleteRecursively()
+                        }
+                        if (type == ErrorType.NETWORK && !NetworkMonitor.current().online) {
+                            DLog.i("offline, waiting for the network id=$id")
+                            var waited = 0L
+                            while (!NetworkMonitor.current().online && waited < OFFLINE_WAIT_MS) {
+                                waitUnlessCanceled(id, 2_000L)
+                                waited += 2_000L
+                            }
+                            if (NetworkMonitor.current().online) continue
                         }
                         attempt++
                         val msg = Engine.friendly(t)
@@ -270,6 +294,7 @@ class DownloadService : Service() {
                 if (RetryPolicy.clearsPartial(type) && !DownloadCenter.isActive(id)) tmp.deleteRecursively()
             }
         } finally {
+            if (wakeLock.isHeld) wakeLock.release()
             watcher.cancel()
             jobs.remove(id)
             live.remove(id)
@@ -325,6 +350,8 @@ class DownloadService : Service() {
 
         private val live = ConcurrentHashMap.newKeySet<String>()
         private val seq = java.util.concurrent.atomic.AtomicLong(0)
+
+        private const val OFFLINE_WAIT_MS = 15 * 60_000L
 
         fun isLive(id: String): Boolean = live.contains(id)
 
