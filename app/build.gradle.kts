@@ -139,7 +139,7 @@ dependencies {
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:$ytdlAndroid")
 
     // persistent download state: Room keeps the items, DataStore keeps small flags
-    implementation("androidx.room:room-runtime:2.6.1")
+    implementation("androidx.room:room-runtime:2.8.5")
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
