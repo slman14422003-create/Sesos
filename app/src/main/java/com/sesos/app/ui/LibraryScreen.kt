@@ -13,6 +13,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -213,11 +214,22 @@ fun LibraryScreen(vm: MainViewModel) {
         verticalArrangement = Arrangement.spacedBy(Spacing.md)
     ) {
         item(key = "title") {
-            Text(
-                stringResource(R.string.lib_title),
-                style = MaterialTheme.typography.displaySmall,
-                modifier = Modifier.padding(top = Spacing.sm).semantics { heading() }
-            )
+            Column(Modifier.padding(top = Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
+                Text(
+                    stringResource(R.string.lib_title),
+                    style = MaterialTheme.typography.displaySmall,
+                    modifier = Modifier.semantics { heading() }
+                )
+                if (loaded && files.isNotEmpty()) Text(
+                    stringResource(
+                        R.string.lib_summary,
+                        LocalizedFormat.integer(files.size.toLong(), rememberLocale()),
+                        sizeLabel(files.sumOf { it.size })
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         if (active.isNotEmpty()) {
@@ -421,7 +433,7 @@ private fun FilterPill(label: String, selected: Boolean, onClick: () -> Unit) {
 private fun SwipeBackground(direction: SwipeToDismissBoxValue, color: Color, icon: Painter, tint: Color) {
     val align = if (direction == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd
     Box(
-        Modifier.fillMaxSize().clip(RoundedCornerShape(Corners.lg)).background(color).padding(horizontal = Spacing.xl),
+        Modifier.fillMaxSize().clip(RoundedCornerShape(Corners.card)).background(color).padding(horizontal = Spacing.xl),
         contentAlignment = align
     ) {
         if (direction != SwipeToDismissBoxValue.Settled) Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
@@ -495,7 +507,7 @@ private fun SwipeableFileRow(
 // ---------- rows ----------
 
 @Composable
-private fun fileMeta(f: SavedFile): String {
+private fun fileMeta(f: SavedFile, withType: Boolean = true): String {
     val locale = rememberLocale()
     val type = stringResource(
         when (f.kind) {
@@ -509,45 +521,68 @@ private fun fileMeta(f: SavedFile): String {
     val dims = if (f.width > 0 && f.height > 0) {
         LocalizedFormat.integer(f.width.toLong(), locale) + "×" + LocalizedFormat.integer(f.height.toLong(), locale)
     } else null
-    return listOfNotNull(type, size, dur, dims).joinToString(" • ")
+    return listOfNotNull(type.takeIf { withType }, size, dur, dims).joinToString(" • ")
 }
 
 @Composable
 private fun FileRow(f: SavedFile, onOpen: (SavedFile) -> Unit, onShare: (SavedFile) -> Unit, onDelete: (SavedFile) -> Unit) {
     val cs = MaterialTheme.colorScheme
     val openLabel = stringResource(R.string.open)
+    val badge = when (f.kind) {
+        Kind.AUDIO -> "MP3"
+        Kind.VIDEO -> "MP4"
+        Kind.IMAGE -> "IMG"
+    }
     Surface(
-        shape = RoundedCornerShape(Corners.lg),
+        shape = RoundedCornerShape(Corners.card),
         color = cs.surfaceContainer,
         border = BorderStroke(1.dp, cs.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Corners.card))
+            .clickable(role = Role.Button, onClickLabel = openLabel) { onOpen(f) }
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(Spacing.sm),
+            Modifier.fillMaxWidth().padding(Spacing.md),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.md)
         ) {
-            Row(
-                Modifier.weight(1f).bounceClick(Role.Button, openLabel, true) { onOpen(f) },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.md)
-            ) {
-                FileThumb(f, Modifier.size(60.dp), 60.dp)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
-                    Text(f.title, style = MaterialTheme.typography.titleMedium.content(), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(fileMeta(f), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                }
-            }
-            CircleButton(onClick = { onShare(f) }, size = 36.dp) {
-                Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.share), modifier = Modifier.size(18.dp))
-            }
-            CircleButton(onClick = { onDelete(f) }, size = 36.dp) {
-                Icon(
-                    Icons.Filled.Delete,
-                    contentDescription = stringResource(R.string.delete),
-                    tint = cs.error,
-                    modifier = Modifier.size(18.dp)
+            Box(Modifier.size(88.dp)) {
+                FileThumb(f, Modifier.fillMaxSize(), 88.dp)
+                Text(
+                    badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(Spacing.xs)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = 0.7f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                Text(f.title, style = MaterialTheme.typography.titleMedium.content(), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    fileMeta(f, withType = false),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    CircleButton(onClick = { onShare(f) }, size = 36.dp, background = cs.surfaceContainerHigh) {
+                        Icon(Icons.Filled.Share, contentDescription = stringResource(R.string.share), modifier = Modifier.size(18.dp))
+                    }
+                    CircleButton(onClick = { onDelete(f) }, size = 36.dp, background = cs.surfaceContainerHigh) {
+                        Icon(
+                            Icons.Filled.Delete,
+                            contentDescription = stringResource(R.string.delete),
+                            tint = cs.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
         }
     }

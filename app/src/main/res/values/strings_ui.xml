@@ -54,4 +54,9 @@
     <string name="unit_gb">غ.ب</string>
     <string name="unit_kb">ك.ب</string>
     <string name="unit_mb">م.ب</string>
+    <string name="share_ready_hint">اختر جودة أو ابدأ التنزيل مباشرة</string>
+    <string name="share_more_options">كل الجودات والصيغ</string>
+    <string name="share_fewer_options">إخفاء الخيارات</string>
+    <string name="share_open_file">فتح الملف</string>
+    <string name="share_saved_in">محفوظ في مجلد Sesos</string>
 </resources>

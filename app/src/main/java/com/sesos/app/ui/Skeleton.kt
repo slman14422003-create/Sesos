@@ -69,12 +69,16 @@ private fun SkeletonScope(modifier: Modifier, content: @Composable () -> Unit) {
 @Composable
 internal fun SearchSkeleton(rows: Int = 4, modifier: Modifier = Modifier) {
     SkeletonScope(modifier) {
+        // same shape as a result card: 16:9 thumbnail, then avatar + two text bars
         repeat(rows) {
-            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                SkeletonBox(Modifier.size(56.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    SkeletonBox(Modifier.fillMaxWidth().height(14.dp))
-                    SkeletonBox(Modifier.fillMaxWidth(0.55f).height(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                SkeletonBox(Modifier.fillMaxWidth().aspectRatio(16f / 9f), Corners.md)
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                    SkeletonBox(Modifier.size(40.dp), 20.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                        SkeletonBox(Modifier.fillMaxWidth().height(14.dp))
+                        SkeletonBox(Modifier.fillMaxWidth(0.55f).height(12.dp))
+                    }
                 }
             }
         }

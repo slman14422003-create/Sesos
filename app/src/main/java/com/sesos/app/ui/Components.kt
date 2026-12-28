@@ -36,6 +36,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -557,33 +558,41 @@ internal fun FormatList(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun InfoCard(info: MediaInfo, vm: MainViewModel) {
+    // YouTube-style video page: the video on top, then title + channel, then the download buttons, then every quality.
     val locale = rememberLocale()
+    val cs = MaterialTheme.colorScheme
     val summary = remember(info) { QualitySummaries.of(info) }
     val showPlayer = info.hasVideo && (info.stream != null || vm.refining)
-    SesosCard {
-        Column(Modifier.padding(Spacing.md), verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-            // the 16:9 box is always reserved, so the page does not jump when the player replaces the thumbnail
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).mediaEnter()) {
-                Crossfade(targetState = showPlayer, animationSpec = LocalMotionPolicy.current.spec(Motion.Fast), label = "media") { player ->
-                    if (player) InlinePlayer(info, vm.playerGen, vm.playerFailed, { vm.onPlayerError() }, { vm.retryPlayer() })
-                    else VideoThumb(info.thumbnail, info.duration)
-                }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.lg)) {
+        // the 16:9 box is always reserved, so the page does not jump when the player replaces the thumbnail
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).mediaEnter()) {
+            Crossfade(targetState = showPlayer, animationSpec = LocalMotionPolicy.current.spec(Motion.Fast), label = "media") { player ->
+                if (player) InlinePlayer(info, vm.playerGen, vm.playerFailed, { vm.onPlayerError() }, { vm.retryPlayer() })
+                else VideoThumb(info.thumbnail, info.duration)
             }
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.xxs)) {
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm), modifier = Modifier.padding(horizontal = Spacing.xs)) {
+            Text(
+                info.title,
+                style = MaterialTheme.typography.titleLarge.content(),
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!info.uploader.isNullOrBlank()) Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+            ) {
+                ChannelAvatar(info.uploader, 32.dp)
                 Text(
-                    info.title,
-                    style = MaterialTheme.typography.titleMedium.content(),
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (!info.uploader.isNullOrBlank()) Text(
                     info.uploader,
-                    style = MaterialTheme.typography.bodySmall.content(),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = MaterialTheme.typography.titleSmall.content(),
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             if (summary != null) {
-                val cs = MaterialTheme.colorScheme
                 val codec = CodecLabel.of(summary.vcodec)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
@@ -598,16 +607,59 @@ internal fun InfoCard(info: MediaInfo, vm: MainViewModel) {
                     if (info.duration > 0) Pill(fmtDuration(info.duration, locale), cs.surfaceContainerHighest, cs.onSurfaceVariant)
                 }
             }
-            FormatList(
-                info = info,
-                refining = vm.refining,
-                downloadAll = vm.downloadAll,
-                onDownloadAll = { vm.downloadAll = it },
-                onVideo = { h -> vm.download(Kind.VIDEO, h) },
-                onAudio = { vm.download(Kind.AUDIO) },
-                onImage = { vm.download(Kind.IMAGE) }
-            )
         }
+
+        // the download buttons, directly under the video
+        if (info.hasVideo || info.hasAudio) Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+        ) {
+            if (info.hasVideo) Button(
+                onClick = { vm.download(Kind.VIDEO, summary?.height) },
+                shape = RoundedCornerShape(Corners.pill),
+                modifier = Modifier.weight(1f).heightIn(min = 54.dp)
+            ) {
+                Icon(painterResource(R.drawable.ic_download), contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(Spacing.sm))
+                Text(stringResource(R.string.download_video_best), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (info.hasAudio) FilledTonalButton(
+                onClick = { vm.download(Kind.AUDIO) },
+                shape = RoundedCornerShape(Corners.pill),
+                modifier = Modifier.weight(1f).heightIn(min = 54.dp)
+            ) {
+                Icon(painterResource(R.drawable.ic_music_note), contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(Spacing.sm))
+                Text("MP3", maxLines = 1)
+            }
+        }
+
+        SesosCard {
+            Column(Modifier.padding(Spacing.md), verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                Text(stringResource(R.string.download_options), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                FormatList(
+                    info = info,
+                    refining = vm.refining,
+                    downloadAll = vm.downloadAll,
+                    onDownloadAll = { vm.downloadAll = it },
+                    onVideo = { h -> vm.download(Kind.VIDEO, h) },
+                    onAudio = { vm.download(Kind.AUDIO) },
+                    onImage = { vm.download(Kind.IMAGE) }
+                )
+            }
+        }
+    }
+}
+
+/** Round avatar with the first letter of a channel name (the search results carry no channel pictures). */
+@Composable
+internal fun ChannelAvatar(name: String?, size: Dp = 40.dp, modifier: Modifier = Modifier) {
+    val initial = remember(name) { name?.trim()?.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "•" }
+    Box(
+        modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(initial, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
     }
 }
 

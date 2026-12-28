@@ -54,4 +54,9 @@
     <string name="unit_gb">GB</string>
     <string name="unit_kb">KB</string>
     <string name="unit_mb">MB</string>
+    <string name="share_ready_hint">Pick a quality or start right away</string>
+    <string name="share_more_options">All qualities and formats</string>
+    <string name="share_fewer_options">Hide options</string>
+    <string name="share_open_file">Open file</string>
+    <string name="share_saved_in">Saved in the Sesos folder</string>
 </resources>

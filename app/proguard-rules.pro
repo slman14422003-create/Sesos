@@ -26,3 +26,4 @@
 -dontwarn org.mozilla.javascript.**
 -dontwarn javax.script.**
 -dontwarn java.beans.**
+-dontwarn com.google.re2j.**
