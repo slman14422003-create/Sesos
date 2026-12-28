@@ -444,6 +444,12 @@ object Engine {
                 return@withContext mi
             } catch (_: Throwable) {}
         }
+        if (isYoutube(url)) {
+            FastYoutube.info(url, AppSettings.compatMode.value)?.let { fast ->
+                synchronized(infoCache) { infoCache[url] = System.currentTimeMillis() to fast }
+                return@withContext fast
+            }
+        }
         await()
         busy.incrementAndGet()
         try {

@@ -69,11 +69,13 @@ object Yt {
 
     suspend fun searchSongs(query: String): List<Track> {
         val q = query.replace('\n', ' ').trim()
-        return tracks(flat("ytsearch20:$q", 20))
+        return withContext(searchPool) { FastYoutube.songs(q) } ?: tracks(flat("ytsearch20:$q", 20))
     }
 
     suspend fun searchPlaylists(query: String): List<Playlist> {
-        val q = URLEncoder.encode(query.replace('\n', ' ').trim(), "UTF-8")
+        val plain = query.replace('\n', ' ').trim()
+        withContext(searchPool) { FastYoutube.playlists(plain) }?.let { return it }
+        val q = URLEncoder.encode(plain, "UTF-8")
         val arr = flat("https://www.youtube.com/results?search_query=$q&sp=EgIQAw%253D%253D", 25)
         val res = ArrayList<Playlist>(arr.length())
         for (i in 0 until arr.length()) {
@@ -95,7 +97,8 @@ object Yt {
         return res.distinctBy { it.id }
     }
 
-    suspend fun playlistTracks(p: Playlist): List<Track> = tracks(flat(p.url, 200))
+    suspend fun playlistTracks(p: Playlist): List<Track> =
+        withContext(searchPool) { FastYoutube.tracks(p.url, 200) } ?: tracks(flat(p.url, 200))
 
     /** One item of a playlist opened from a pasted link, with everything the selection list shows. */
     data class Entry(val url: String, val title: String, val duration: Int, val thumb: String?, val channel: String?)
@@ -106,6 +109,7 @@ object Yt {
 
     /** Entries of any playlist yt-dlp understands, listed without opening each video (fast). */
     suspend fun playlistFromUrl(url: String, max: Int = 200): PlaylistData = withContext(searchPool) {
+        FastYoutube.playlist(url, max)?.let { return@withContext it }
         Engine.ready()
         val req = YoutubeDLRequest(url)
         req.addOption("--flat-playlist")

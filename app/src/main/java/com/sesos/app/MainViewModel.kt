@@ -111,6 +111,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (playRetries >= 2) { playerFailed = true; return }
         playRetries++
         val my = seq
+        FastYoutube.skip(url)
         Engine.invalidate(url)
         Engine.invalidate(i.pageUrl)
         Engine.rotateClient()
