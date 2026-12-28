@@ -50,7 +50,10 @@ class SesosApp : Application(), ImageLoaderFactory {
         appScope.launch(Dispatchers.IO) {
             Engine.init(this@SesosApp)
             // refresh yt-dlp quietly in the background so site changes never break downloads
-            if (Engine.state.value is Engine.State.Ready) Engine.autoUpdate(this@SesosApp)
+            if (Engine.state.value is Engine.State.Ready) {
+                Transcoder.selfTest(this@SesosApp)
+                Engine.autoUpdate(this@SesosApp)
+            }
         }
     }
 }

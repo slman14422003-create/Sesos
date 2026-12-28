@@ -172,63 +172,79 @@ class DownloadService : Service() {
                 }
             }
 
-            var files: List<File>? = null
-            while (files == null) {
-                checkNotCanceled(id)
-                try {
-                    files = gate.withPermit {
-                        checkNotCanceled(id)
-                        DLog.i("engine start id=$id attempt=${attempt + 1} kind=${req.kind} direct=${info.directUrl != null}")
-                        var eta = -1L
-                        Engine.download(id, info, req.kind, req.height, req.all, tmp, onEta = { eta = it }) { p ->
-                            DownloadCenter.update(id) { it.copy(progress = p, eta = eta) }
+            var output: List<File>? = null
+            var compatRetried = false
+            while (output == null) {
+                var files: List<File>? = null
+                while (files == null) {
+                    checkNotCanceled(id)
+                    try {
+                        files = gate.withPermit {
+                            checkNotCanceled(id)
+                            DLog.i("engine start id=$id attempt=${attempt + 1} kind=${req.kind} direct=${info.directUrl != null}")
+                            var eta = -1L
+                            Engine.download(id, info, req.kind, req.height, req.all, tmp, onEta = { eta = it }) { p ->
+                                DownloadCenter.update(id) { it.copy(progress = p, eta = eta) }
+                            }
                         }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        currentCoroutineContext().ensureActive()
+                        if (DownloadCenter.stopRequested(id)) throw t
+                        val type = ErrorClassifier.classify(t)
+                        if (type == ErrorType.CODEC_UNSUPPORTED || type == ErrorType.CONVERT_FAILED) {
+                            // retry once with H.264 + AAC only, from scratch (the earlier parts are another format)
+                            CodecPolicy.forceCompat(id)
+                            if (tmp.exists()) tmp.deleteRecursively()
+                        }
+                        attempt++
+                        val msg = Engine.friendly(t)
+                        DLog.w("attempt $attempt failed id=$id type=$type msg=$msg", t)
+                        if (!RetryPolicy.shouldRetry(type, attempt)) throw DownloadFailure(type, msg, t)
+                        if (type == ErrorType.EXPIRED_URL || type == ErrorType.HTTP_403) {
+                            info = info.copy(directUrl = null)
+                            Engine.invalidate(info.pageUrl)
+                        }
+                        if (!resumable && tmp.exists()) tmp.deleteRecursively()
+                        val wait = RetryPolicy.delayMs(attempt - 1)
+                        DLog.i("retry #$attempt in ${wait}ms id=$id type=$type")
+                        DownloadCenter.update(id) { it.copy(attempt = attempt, errorType = type, message = null, eta = -1L) }
+                        waitUnlessCanceled(id, wait)
                     }
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (t: Throwable) {
-                    currentCoroutineContext().ensureActive()
-                    if (DownloadCenter.stopRequested(id)) throw t
-                    val type = ErrorClassifier.classify(t)
-                    if (type == ErrorType.CODEC_UNSUPPORTED || type == ErrorType.CONVERT_FAILED) {
-                        // retry once with H.264 + AAC only, from scratch (the earlier parts are another format)
-                        CodecPolicy.forceCompat(id)
-                        if (tmp.exists()) tmp.deleteRecursively()
-                    }
-                    attempt++
-                    val msg = Engine.friendly(t)
-                    DLog.w("attempt $attempt failed id=$id type=$type msg=$msg", t)
-                    if (!RetryPolicy.shouldRetry(type, attempt)) throw DownloadFailure(type, msg, t)
-                    if (type == ErrorType.EXPIRED_URL || type == ErrorType.HTTP_403) {
-                        info = info.copy(directUrl = null)
-                        Engine.invalidate(info.pageUrl)
-                    }
-                    if (!resumable && tmp.exists()) tmp.deleteRecursively()
-                    val wait = RetryPolicy.delayMs(attempt - 1)
-                    DLog.i("retry #$attempt in ${wait}ms id=$id type=$type")
-                    DownloadCenter.update(id) { it.copy(attempt = attempt, errorType = type, message = null, eta = -1L) }
-                    waitUnlessCanceled(id, wait)
+                }
+
+                val done = files!!
+                Integrity.verify(done, req.kind, info.directUrl, expected)
+                // a video the device cannot decode (AV1/VP9, Opus in mp4) is converted before it reaches the gallery
+                try {
+                    var lastSent = -1f
+                    val converted = if (req.kind == Kind.VIDEO) {
+                        done.map { f ->
+                            Transcoder.ensurePlayable(
+                                this@DownloadService, f, { DownloadCenter.stopRequested(id) },
+                                onStart = { lastSent = -1f; DownloadCenter.beginConverting(id) },
+                                allowConvert = AppSettings.autoConvert.value
+                            ) { p ->
+                                if (p >= 1f || p - lastSent >= 0.01f) { lastSent = p; DownloadCenter.update(id) { it.copy(progress = p) } }
+                            }
+                        }
+                    } else done
+                    output = converted
+                } catch (f: DownloadFailure) {
+                    if (compatRetried || info.directUrl != null) throw f
+                    compatRetried = true
+                    DLog.w("conversion failed, retrying in compatibility mode id=$id")
+                    CodecPolicy.forceCompat(id)
+                    tmp.deleteRecursively()
+                    DownloadCenter.update(id) { it.copy(progress = 0f, message = "Retrying in compatibility mode") }
                 }
             }
-
-            val done = files!!
-            Integrity.verify(done, req.kind, info.directUrl, expected)
-            // a video the device cannot decode (AV1/VP9, Opus in mp4) is converted before it reaches the gallery
-            var lastSent = -1f
-            val ready = if (req.kind == Kind.VIDEO && AppSettings.autoConvert.value) {
-                done.map { f ->
-                    Transcoder.ensurePlayable(
-                        this@DownloadService, f, { DownloadCenter.stopRequested(id) },
-                        onStart = { lastSent = -1f; DownloadCenter.beginConverting(id) }
-                    ) { p ->
-                        if (p >= 1f || p - lastSent >= 0.01f) { lastSent = p; DownloadCenter.update(id) { it.copy(progress = p) } }
-                    }
-                }
-            } else done
+            val ready = output!!
             var last: Pair<android.net.Uri, String>? = null
             for (f in ready) last = MediaSaver.save(this@DownloadService, f, req.kind)
             DownloadCenter.done(id, last?.first?.toString(), last?.second)
-            DLog.i("done id=$id files=${done.size}")
+            DLog.i("done id=$id files=${ready.size}")
             tmp.deleteRecursively()
         } catch (ce: CancellationException) {
             if (DownloadCenter.canceled.contains(id)) DownloadCenter.onCanceled(id)

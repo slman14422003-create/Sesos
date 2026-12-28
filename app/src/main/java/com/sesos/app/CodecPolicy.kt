@@ -20,7 +20,7 @@ import java.util.concurrent.ConcurrentHashMap
 object CodecPolicy {
     /** A device (or process) without 64-bit support: the default for "high compatibility" mode. */
     fun isLegacyDevice(): Boolean =
-        Build.SUPPORTED_64_BIT_ABIS.isNullOrEmpty() || (Build.VERSION.SDK_INT >= 23 && !Process.is64Bit())
+        Build.SUPPORTED_64_BIT_ABIS.isNullOrEmpty() || !Process.is64Bit() || !deviceDecodesFormat("video/avc", 1920, 1080, 30.0, 8)
 
     private val decoderCache = ConcurrentHashMap<String, Boolean>()
 
@@ -172,6 +172,14 @@ object Transcoder {
         return found
     }
 
+    @Volatile var ffmpegBroken = false
+        private set
+
+    fun selfTest(ctx: android.content.Context) {
+        ffmpegBroken = runCatching { run(ctx, listOf("-version"), 0L, { false }, {}).code }.getOrDefault(-1) != 0
+        if (ffmpegBroken) DLog.e("ffmpeg self-test failed", IllegalStateException("ffmpeg"))
+    }
+
     private class Run(val code: Int, val tail: String)
 
     /** Lines of `-progress` output (key=value); everything else is ffmpeg's own log and goes into the error tail. */
@@ -214,7 +222,7 @@ object Transcoder {
      * [onProgress] receives 0..1 for the conversion phase.
      */
     suspend fun ensurePlayable(
-        ctx: android.content.Context, file: File, shouldStop: () -> Boolean, onStart: () -> Unit = {}, onProgress: (Float) -> Unit
+        ctx: android.content.Context, file: File, shouldStop: () -> Boolean, onStart: () -> Unit = {}, allowConvert: Boolean = true, onProgress: (Float) -> Unit
     ): File = withContext(Dispatchers.IO) {
         val job = currentCoroutineContext()[Job]
         val p = probe(file) ?: return@withContext file
@@ -222,8 +230,11 @@ object Transcoder {
             q.videoMime == null || CodecPolicy.deviceDecodesFormat(q.videoMime, q.width, q.height, q.frameRate, q.profile, q.level)
         }
         if (todo == Need.NONE) return@withContext file
+        if (!allowConvert) throw DownloadFailure(
+            ErrorType.CONVERT_FAILED, "This device cannot play the file and auto-convert is off. It was not saved.", null
+        )
         DLog.i("convert needed: $todo video=${p.videoMime} ${p.width}x${p.height}@${p.frameRate} profile=${p.profile} level=${p.level} audio=${p.audioMime} file=${file.name}")
-        if (ffmpeg(ctx) == null) DLog.w("convert needed but libffmpeg.so was not found; the original file is kept")
+        if (ffmpeg(ctx) == null) DLog.w("convert needed but libffmpeg.so was not found")
         onStart()
         val out = File(file.parentFile, file.nameWithoutExtension + ".conv.mp4")
         val stop = { shouldStop() || job?.isActive == false }
@@ -258,7 +269,10 @@ object Transcoder {
         }
         if (!ok) {
             out.delete()
-            return@withContext file
+            val reason = if (ffmpegBroken) " The bundled ffmpeg failed its self-test." else ""
+            throw DownloadFailure(
+                ErrorType.CONVERT_FAILED, "Could not convert to a playable format. The file was not saved.$reason", null
+            )
         }
         val target = File(file.parentFile, file.nameWithoutExtension + ".mp4")
         file.delete()

@@ -1,5 +1,7 @@
 package com.sesos.app
 
+import android.widget.Toast
+import android.net.Uri
 import android.app.Application
 import com.sesos.app.R
 import androidx.compose.runtime.getValue
@@ -165,6 +167,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val opt = if (kind == Kind.VIDEO && !all) i.options.firstOrNull { it.height == height } else null
         val size = opt?.sizeBytes ?: 0L
         val exact = opt?.sizeExact == true
+        if (DownloadCenter.items.value.any { it.url == i.pageUrl && it.kind == kind && it.height == height && it.status == Status.DONE }) {
+            Toast.makeText(getApplication(), R.string.tool_duplicate, Toast.LENGTH_LONG).show()
+        }
         guardMobile(1, size, exact) { policy ->
             // the item is registered inside start(), before the service exists, so the popup always finds it by id
             val id = DownloadService.start(getApplication(), i, kind, height, all, size, exact, policy)
@@ -172,6 +177,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             popupStartedAt = System.currentTimeMillis()
             DLog.i("vm download kind=$kind height=$height id=$id size=$size exact=$exact policy=$policy")
             message = str(R.string.download_started)
+        }
+    }
+
+    fun quickDownload(shared: String) {
+        resetForNewVideo()
+        val u = UrlUtils.extract(shared) ?: run { error = str(R.string.invalid_url); return }
+        url = u
+        val stub = MediaInfo(u, Uri.parse(u).host ?: u, null, null, 0, emptyList(), true, true, null)
+        guardMobile(1, 0L, false) { policy ->
+            val id = DownloadService.start(getApplication(), stub, Kind.VIDEO, 720, false, netPolicy = policy)
+            CodecPolicy.forceCompat(id)
+            currentDownloadId = id
+            popupStartedAt = System.currentTimeMillis()
         }
     }
 

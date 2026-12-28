@@ -733,7 +733,16 @@ object Engine {
         req.addOption("--fragment-retries", "5")
         req.addOption("--extractor-retries", "3")
         req.addOption("--socket-timeout", "20")
-        req.addOption("--concurrent-fragments", "8")
+        val tools = Automation.prefs(appCtx!!)
+        req.addOption("--concurrent-fragments", tools.getInt("fragments", 4).toString())
+        if (kind == Kind.VIDEO) {
+            if (tools.getBoolean("subtitles", false)) {
+                req.addOption("--embed-subs")
+                req.addOption("--sub-langs", "ar,en")
+            }
+            if (tools.getBoolean("sponsor", false)) req.addOption("--sponsorblock-remove", "sponsor")
+        }
+        if (tools.getBoolean("metadata", false)) req.addOption("--embed-metadata")
         req.addOption("--buffer-size", "256K")
         if (ytClient != null) {
             req.addOption("--extractor-args", "youtube:player_client=$ytClient;skip=translated_subs")

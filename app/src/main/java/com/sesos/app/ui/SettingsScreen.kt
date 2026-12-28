@@ -49,7 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sesos.app.CookieStore
 import com.sesos.app.Engine
-import com.sesos.app.GeckoBrowserActivity
+import com.sesos.app.LoginLauncher
 import com.sesos.app.MainViewModel
 import com.sesos.app.R
 import com.sesos.app.Site
@@ -111,13 +111,17 @@ fun SettingsScreen(vm: MainViewModel) {
         // 3. Engine (yt-dlp)
         item(key = "engine") { EngineCard(vm) }
 
+        item(key = "tools") {
+            androidx.compose.material3.Button(
+                onClick = { ctx.startActivity(android.content.Intent(ctx, com.sesos.app.ToolsActivity::class.java)) }
+            ) { androidx.compose.material3.Text(stringResource(R.string.tool_title)) }
+        }
+
         // 4. Accounts
         item(key = "accounts") {
             AccountsCard(
                 sessions = sessions,
-                onLogin = { site ->
-                    ctx.startActivity(Intent(ctx, GeckoBrowserActivity::class.java).putExtra("site", site.name))
-                },
+                onLogin = { site -> LoginLauncher.open(ctx, site) },
                 onImport = { site -> importSite = site; picker.launch(arrayOf("*/*")) },
                 onLogout = { site -> CookieStore.logout(site) }
             )

@@ -8,10 +8,9 @@ plugins {
 }
 
 val ytdlAndroid = "0.18.1"
-// ABI list comes from -Pabis=...; the default is arm64 only, the armv7 workflow passes armeabi-v7a
 // R8 is on by default for release; -Pminify=false turns it off
 val minify = (findProperty("minify") as String?)?.toBoolean() ?: true
-val abiList: List<String> = (findProperty("abis") as String?)?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: listOf("arm64-v8a")
+val abiList: List<String> = (findProperty("abis") as String?)?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: listOf("arm64-v8a", "armeabi-v7a")
 val ksFile: String? = System.getenv("KEYSTORE_FILE")
 // Secrets pasted into GitHub often carry a trailing newline or invisible characters -> keep printable ASCII only
 fun cleanSecret(name: String): String? =
@@ -126,11 +125,8 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
     implementation("androidx.media3:media3-exoplayer-dash:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
-
-    // Real Firefox engine (not WebView): Meta pages render and log in normally.
-    // Release 159 needs compileSdk 37 which the CI image lacks, so stay on the 147 line.
-    // After a green build, replace the range with the exact version Gradle resolved.
-    implementation("org.mozilla.geckoview:geckoview:[147.0,148.0)")
+    // Sign-in opens the system browser (Custom Tabs), see LoginLauncher
+    implementation("androidx.browser:browser:1.8.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 

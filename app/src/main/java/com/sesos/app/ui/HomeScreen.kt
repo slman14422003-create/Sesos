@@ -1,5 +1,6 @@
 package com.sesos.app.ui
 
+import com.sesos.app.LoginLauncher
 import android.content.Intent
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.CircularProgressIndicator
@@ -644,10 +645,7 @@ private fun SiteShortcuts() {
                             .staggerIn(i)
                             .heightIn(min = MinTouch)
                             .bounceClick(Role.Button, open, true) {
-                                ctx.startActivity(
-                                    Intent(ctx, com.sesos.app.GeckoBrowserActivity::class.java)
-                                        .putExtra("site", q.site.name).putExtra("url", q.start)
-                                )
+                                LoginLauncher.open(ctx, q.site, q.start)
                             },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(Spacing.xs)

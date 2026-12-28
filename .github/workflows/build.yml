@@ -8,6 +8,10 @@ on:
 
 jobs:
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, armeabi-v7a]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,7 +46,7 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease -Pabis=arm64-v8a --no-daemon --stacktrace
+        run: gradle :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease -Pabis=${{ matrix.abi }} --no-daemon --stacktrace
 
       - name: Compare native libs of debug and release
         run: |
@@ -59,13 +63,16 @@ jobs:
             unzip -lv "$apk" | sort -k3 -n -r | head -25 | tee -a "$GITHUB_STEP_SUMMARY"
           done
 
-      - uses: actions/upload-artifact@v4
+      - name: Name APK
+        run: cp app/build/outputs/apk/release/*.apk Sesos-${{ matrix.abi }}.apk
+
+      - uses: actions/upload-artifact@v7
         with:
-          name: Sesos-apk
-          path: app/build/outputs/apk/release/*.apk
+          path: Sesos-${{ matrix.abi }}.apk
+          archive: false
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Sesos-mapping
+          name: Sesos-mapping-${{ matrix.abi }}
           path: app/build/outputs/mapping/release/mapping.txt
           if-no-files-found: warn
