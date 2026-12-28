@@ -4,4 +4,5 @@
     <string name="web_blocked">الموقع يمنع تسجيل الدخول من المتصفح المدمج. استورد ملف cookies.txt.</string>
     <string name="web_no_session">لم يتم العثور على جلسة صالحة.</string>
     <string name="web_quick">Sesos سريع</string>
+    <string name="web_blank">الصفحة لم تظهر. قد يكون الموقع يمنع المتصفح المدمج. سجّل الدخول من متصفحك ثم استورد ملف cookies.txt.</string>
 </resources>

@@ -1,8 +1,14 @@
 package com.sesos.app
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
@@ -27,6 +33,7 @@ class LoginActivity : ComponentActivity() {
     private var blocked by mutableStateOf(false)
     private var failed by mutableStateOf(false)
     private var saving = false
+    private var blank by mutableStateOf(false)
     private var web: WebView? = null
 
     override fun attachBaseContext(newBase: Context) {
@@ -50,6 +57,7 @@ class LoginActivity : ComponentActivity() {
                             TextButton(onClick = { save(site) }) { Text(stringResource(R.string.web_done)) }
                         }
                         if (blocked) Text(stringResource(R.string.web_blocked), Modifier.padding(12.dp), MaterialTheme.colorScheme.error)
+                        if (blank) Text(stringResource(R.string.web_blank), Modifier.padding(12.dp), MaterialTheme.colorScheme.error)
                         if (failed) Text(stringResource(R.string.web_no_session), Modifier.padding(12.dp), MaterialTheme.colorScheme.error)
                         AndroidView(factory = { createWeb(it, site) }, modifier = Modifier.weight(1f).fillMaxWidth())
                     }
@@ -60,6 +68,11 @@ class LoginActivity : ComponentActivity() {
 
     private fun createWeb(ctx: Context, site: Site) = WebView(ctx).apply {
         web = this
+        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        settings.useWideViewPort = true
+        settings.loadWithOverviewMode = true
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.allowFileAccess = false
@@ -70,9 +83,30 @@ class LoginActivity : ComponentActivity() {
 
             override fun onPageFinished(view: WebView, url: String) {
                 if (Site.forUrl(url) == site && "login" !in url) save(site, silent = true)
+                view.postDelayed({ checkBlank(view) }, 8000)
+            }
+
+            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                blank = false
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (request.isForMainFrame) blank = true
+            }
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                finish()
+                return true
             }
         }
         loadUrl(site.loginUrl)
+    }
+
+    private fun checkBlank(view: WebView) {
+        if (web !== view) return
+        view.evaluateJavascript(
+            "!!document.body && (document.body.innerText.trim().length > 0 || document.querySelector('input') !== null)"
+        ) { if (it == "false") blank = true }
     }
 
     private fun save(site: Site, silent: Boolean = false) {

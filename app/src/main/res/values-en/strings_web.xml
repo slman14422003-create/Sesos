@@ -4,4 +4,5 @@
     <string name="web_blocked">This site blocks sign-in from embedded browsers. Import a cookies.txt file instead.</string>
     <string name="web_no_session">No valid session found.</string>
     <string name="web_quick">Sesos Quick</string>
+    <string name="web_blank">The page did not show. The site may block embedded browsers. Sign in with your browser, then import a cookies.txt file.</string>
 </resources>
