@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_tagline">حمّل من أي منصة بضغطة واحدة</string>
+    <string name="steps_title">كيف يعمل؟</string>
+    <string name="step1_title">الصق أو ابحث</string>
+    <string name="step1_sub">رابط من أي موقع أو اسم أغنية</string>
+    <string name="step2_title">اختر الجودة</string>
+    <string name="step2_sub">MP4 أو MP3 أو صورة</string>
+    <string name="step3_title">حمّل</string>
+    <string name="step3_sub">يُحفظ تلقائيًا في المحلي</string>
+    <string name="download_video_best">تحميل الفيديو</string>
+    <string name="download_options">خيارات التحميل</string>
+    <string name="lib_summary">%1$s ملف • %2$s</string>
+    <string name="open_video_page">فتح صفحة الفيديو</string>
+</resources>

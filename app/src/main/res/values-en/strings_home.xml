@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_tagline">Download from any platform in one tap</string>
+    <string name="steps_title">How it works</string>
+    <string name="step1_title">Paste or search</string>
+    <string name="step1_sub">A link from any site, or a song name</string>
+    <string name="step2_title">Pick the quality</string>
+    <string name="step2_sub">MP4, MP3 or image</string>
+    <string name="step3_title">Download</string>
+    <string name="step3_sub">Saved to Library automatically</string>
+    <string name="download_video_best">Download video</string>
+    <string name="download_options">Download options</string>
+    <string name="lib_summary">%1$s files • %2$s</string>
+    <string name="open_video_page">Open video page</string>
+</resources>
