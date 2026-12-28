@@ -73,6 +73,7 @@ class ToolsActivity : ComponentActivity() {
                 }
             }
             Toggle("subtitles", R.string.tool_subtitles)
+            Toggle("auto_download", R.string.tool_auto_download, true)
             Toggle("sponsor", R.string.tool_sponsor)
             Toggle("metadata", R.string.tool_metadata)
             var fragments by remember { mutableIntStateOf(Automation.prefs(this@ToolsActivity).getInt("fragments", 4)) }
@@ -89,8 +90,8 @@ class ToolsActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Toggle(key: String, label: Int) {
-        var on by remember { mutableStateOf(Automation.prefs(this).getBoolean(key, false)) }
+    private fun Toggle(key: String, label: Int, default: Boolean = false) {
+        var on by remember { mutableStateOf(Automation.prefs(this).getBoolean(key, default)) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(label), Modifier.weight(1f))
             Switch(on, {

@@ -1,7 +1,6 @@
 package com.sesos.app.ui
 
 import android.content.Context
-import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -61,6 +60,16 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import kotlinx.coroutines.delay
 import com.sesos.app.AppSettings
 import com.sesos.app.DLog
 import com.sesos.app.MediaInfo
@@ -72,89 +81,47 @@ import com.sesos.app.StreamSource
 private const val UA =
     "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 
-/**
- * One player for the whole app. Opening the same video again finds it already loaded and starts at once; leaving
- * the page only pauses it. Nothing is re-prepared unless the page, the generation or the stream actually changes.
- */
+private const val STALL_MS = 15_000L
+
+/** A fresh player for one video. It is released as soon as that video leaves the screen. */
 @OptIn(UnstableApi::class)
-internal object SharedPreviewPlayer {
-    private val http = DefaultHttpDataSource.Factory()
+private fun newPlayer(ctx: Context): ExoPlayer {
+    val app = ctx.applicationContext
+    val load = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(3_000, 30_000, 250, 1_000)
+        .setPrioritizeTimeOverSizeThresholds(true)
+        .build()
+    return ExoPlayer.Builder(app)
+        .setBandwidthMeter(DefaultBandwidthMeter.getSingletonInstance(app))
+        .setLoadControl(load)
+        .build()
+}
+
+@OptIn(UnstableApi::class)
+private fun sourceFor(st: StreamSource): MediaSource {
+    val http = DefaultHttpDataSource.Factory()
         .setUserAgent(UA)
         .setAllowCrossProtocolRedirects(true)
         .setConnectTimeoutMs(8_000)
         .setReadTimeoutMs(10_000)
-
-    private var player: ExoPlayer? = null
-
-    /** Page, generation and stream of what the player holds: the same key is never prepared twice. */
-    var loadedKey: String? = null
-        private set
-
-    /** Clock value when the current load started, for the timing log. */
-    var loadStartedAt: Long = 0L
-        private set
-
-    @Synchronized
-    fun get(ctx: Context): ExoPlayer {
-        player?.let { return it }
-        val app = ctx.applicationContext
-        // a small first buffer: playback starts as soon as the first seconds have arrived
-        val load = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(3_000, 30_000, 250, 1_000)
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
-        val p = ExoPlayer.Builder(app)
-            .setBandwidthMeter(DefaultBandwidthMeter.getSingletonInstance(app))
-            .setLoadControl(load)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(http))
-            .build()
-        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-            .setViewportSizeToPhysicalDisplaySize(app, true)
-            .setMaxVideoSize(Int.MAX_VALUE, PreviewPolicy.DEFAULT_HEIGHT)
-            .build()
-        player = p
-        return p
+    if (st.audio != null) {
+        val f = ProgressiveMediaSource.Factory(http)
+        return MergingMediaSource(
+            f.createMediaSource(MediaItem.fromUri(st.video)),
+            f.createMediaSource(MediaItem.fromUri(st.audio))
+        )
     }
-
-    fun sourceFor(st: StreamSource): MediaSource {
-        if (st.audio != null) {
-            val f = ProgressiveMediaSource.Factory(http)
-            return MergingMediaSource(
-                f.createMediaSource(MediaItem.fromUri(st.video)),
-                f.createMediaSource(MediaItem.fromUri(st.audio))
-            )
-        }
-        val b = MediaItem.Builder().setUri(st.video)
-        if (st.hls) b.setMimeType(MimeTypes.APPLICATION_M3U8)
-        else if (st.dash) b.setMimeType(MimeTypes.APPLICATION_MPD)
-        return DefaultMediaSourceFactory(http).createMediaSource(b.build())
-    }
-
-    /**
-     * Loads [st] unless [key] is already loaded and ready. Returns true when a load started,
-     * false when the loaded video can simply be played again.
-     */
-    fun load(exo: ExoPlayer, key: String, st: StreamSource, cap: Int): Boolean {
-        val usable = exo.playbackState == Player.STATE_READY || exo.playbackState == Player.STATE_ENDED
-        if (loadedKey == key && usable) return false
-        loadedKey = key
-        loadStartedAt = SystemClock.elapsedRealtime()
-        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
-            .setMaxVideoSize(Int.MAX_VALUE, cap)
-            .build()
-        exo.setMediaSource(sourceFor(st))
-        exo.prepare()
-        exo.playWhenReady = true
-        return true
-    }
-
-    /** Forgets what is loaded, so the next visit loads it again (after an error or a quality change). */
-    fun forget() {
-        loadedKey = null
-    }
+    val b = MediaItem.Builder().setUri(st.video)
+    if (st.hls) b.setMimeType(MimeTypes.APPLICATION_M3U8)
+    else if (st.dash) b.setMimeType(MimeTypes.APPLICATION_MPD)
+    return DefaultMediaSourceFactory(http).createMediaSource(b.build())
 }
 
-/** Player that lives inside the song page: plays as soon as the analysis delivers a stream sized for this screen. */
+private fun ExoPlayer.capHeight(cap: Int) {
+    trackSelectionParameters = trackSelectionParameters.buildUpon().setMaxVideoSize(Int.MAX_VALUE, cap).build()
+}
+
+/** Player that lives inside the video page. Each video (and each retry) gets its own player. */
 @OptIn(UnstableApi::class)
 @Composable
 internal fun InlinePlayer(
@@ -165,39 +132,53 @@ internal fun InlinePlayer(
     onRetry: () -> Unit
 ) {
     val ctx = LocalContext.current
-    val exo = remember { SharedPreviewPlayer.get(ctx) }
-    var ready by remember { mutableStateOf(false) }
-    var playingHeight by remember { mutableStateOf(0) }
-    var current by remember { mutableStateOf<StreamSource?>(null) }
+    val exo = remember(info.pageUrl, gen) { newPlayer(ctx) }
+    var ready by remember(exo) { mutableStateOf(false) }
+    var playing by remember(exo) { mutableStateOf(false) }
+    var buffering by remember(exo) { mutableStateOf(false) }
+    var ended by remember(exo) { mutableStateOf(false) }
+    var height by remember(exo) { mutableStateOf(0) }
+    var current by remember(exo) { mutableStateOf<StreamSource?>(null) }
+    var controls by remember(exo) { mutableStateOf(true) }
+    var menu by remember(exo) { mutableStateOf(false) }
+    var position by remember(exo) { mutableLongStateOf(0L) }
+    var duration by remember(exo) { mutableLongStateOf(0L) }
+    var dragging by remember(exo) { mutableStateOf<Float?>(null) }
+    // survives scrolling out of the list and a retry of the same video, nothing else
+    var resumeAt by rememberSaveable(info.pageUrl) { mutableStateOf(0L) }
+    var cap by rememberSaveable(info.pageUrl) { mutableStateOf(PreviewPolicy.DEFAULT_HEIGHT) }
     val onErrorNow by rememberUpdatedState(onError)
     val dataSaver by AppSettings.dataSaver.collectAsState()
-    var cap by remember(info.pageUrl) { mutableStateOf(PreviewPolicy.DEFAULT_HEIGHT) }
-    var menu by remember { mutableStateOf(false) }
     val heights = remember(info.previews) { info.previews.map { it.height }.filter { it > 0 }.distinct().sorted() }
 
     DisposableEffect(exo) {
         val l = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY) {
-                    ready = true
-                    DLog.i("preview ready in ${SystemClock.elapsedRealtime() - SharedPreviewPlayer.loadStartedAt} ms")
-                }
+                buffering = state == Player.STATE_BUFFERING
+                ended = state == Player.STATE_ENDED
+                if (ended) controls = true
+                if (state == Player.STATE_READY) ready = true
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                playing = isPlaying
             }
 
             override fun onVideoSizeChanged(size: VideoSize) {
-                if (size.height > 0) playingHeight = size.height
+                if (size.height > 0) height = size.height
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                SharedPreviewPlayer.forget()
+                DLog.i("preview error ${error.errorCodeName}")
+                ready = false
                 onErrorNow()
             }
         }
         exo.addListener(l)
-        // the player is shared: leaving the page pauses it, it is not released
         onDispose {
+            if (exo.currentPosition > 0) resumeAt = if (exo.playbackState == Player.STATE_ENDED) 0L else exo.currentPosition
             exo.removeListener(l)
-            exo.pause()
+            exo.release()
         }
     }
 
@@ -208,19 +189,46 @@ internal fun InlinePlayer(
         onDispose { owner.lifecycle.removeObserver(o) }
     }
 
-    LaunchedEffect(info.pageUrl, info.stream, gen) {
+    // a newer link for the same video only replaces one that has not started yet, so playback never restarts
+    LaunchedEffect(exo, info.stream) {
+        if (ready) return@LaunchedEffect
         val st = PreviewSelector.choose(info.previews, cap)?.stream ?: info.stream ?: return@LaunchedEffect
         current = st
-        val key = "${info.pageUrl}|$gen|${st.video}|${st.audio.orEmpty()}"
-        if (SharedPreviewPlayer.load(exo, key, st, cap)) {
-            ready = false
-        } else {
-            // already loaded and ready: no preparation, just play (from the start when it had finished)
-            if (exo.playbackState == Player.STATE_ENDED) exo.seekToDefaultPosition()
-            playingHeight = exo.videoSize.height.takeIf { it > 0 } ?: playingHeight
-            ready = true
-            exo.play()
+        exo.capHeight(cap)
+        exo.setMediaSource(sourceFor(st), resumeAt)
+        exo.prepare()
+        exo.playWhenReady = true
+    }
+
+    // a load that hangs without reporting an error is treated as one
+    LaunchedEffect(exo, current) {
+        if (current == null) return@LaunchedEffect
+        delay(STALL_MS)
+        if (!ready && exo.playerError == null) {
+            exo.stop()
+            onErrorNow()
         }
+    }
+
+    LaunchedEffect(exo, playing) {
+        while (true) {
+            position = exo.currentPosition
+            duration = exo.duration.coerceAtLeast(0L)
+            if (!playing) break
+            delay(500)
+        }
+    }
+
+    LaunchedEffect(controls, playing, menu, dragging) {
+        if (controls && playing && !menu && dragging == null) {
+            delay(3_000)
+            controls = false
+        }
+    }
+
+    fun seek(to: Long) {
+        exo.seekTo(to.coerceIn(0L, duration))
+        position = exo.currentPosition
     }
 
     Box(
@@ -228,56 +236,25 @@ internal fun InlinePlayer(
             .fillMaxWidth()
             .aspectRatio(16f / 9f)
             .clip(RoundedCornerShape(Corners.md))
-            .background(Color.Black),
+            .background(Color.Black)
+            .clickable { controls = !controls },
         contentAlignment = Alignment.Center
     ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
-            factory = { c ->
-                PlayerView(c).apply {
-                    useController = true
-                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-                    keepScreenOn = true
-                }
+            factory = { c -> PlayerView(c).apply { useController = false } },
+            update = { view ->
+                if (view.player !== exo) view.player = exo
+                view.keepScreenOn = playing
             },
-            update = { view -> if (view.player !== exo) view.player = exo },
             onRelease = { view -> view.player = null }
         )
-        if (ready && !failed && playingHeight > 0) {
-            Box(Modifier.align(Alignment.TopStart).padding(Spacing.sm)) {
-                Text(
-                    "${playingHeight}p " + if (dataSaver) "  Data Saver" else "",
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(Corners.sm))
-                        .background(Color.Black.copy(alpha = 0.55f))
-                        .clickable { menu = true }
-                        .padding(horizontal = Spacing.md, vertical = Spacing.sm)
-                )
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    heights.forEach { h ->
-                        DropdownMenuItem(
-                            text = { Text(if (h == cap) "${h}p " else "${h}p") },
-                            onClick = {
-                                menu = false
-                                cap = h
-                                applyCap(exo, info, current, h, SharedPreviewPlayer::sourceFor) {
-                                    current = it
-                                    SharedPreviewPlayer.forget()
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-        }
         if (!ready || failed) {
             AsyncImage(
                 model = info.thumbnail,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                alpha = 0.55f,
+                alpha = 0.45f,
                 modifier = Modifier.fillMaxSize()
             )
             Column(
@@ -286,11 +263,7 @@ internal fun InlinePlayer(
                 modifier = Modifier.padding(Spacing.md).semantics { liveRegion = LiveRegionMode.Polite }
             ) {
                 if (failed) {
-                    Text(
-                        stringResource(R.string.preview_failed),
-                        color = Color.White,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+                    Text(stringResource(R.string.preview_failed), color = Color.White)
                     TextButton(onClick = onRetry, modifier = Modifier.heightIn(min = MinTouch)) {
                         Text(stringResource(R.string.retry))
                     }
@@ -303,31 +276,81 @@ internal fun InlinePlayer(
                     )
                 }
             }
+        } else {
+            if (buffering) CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
+            if (controls) CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f))) {
+                    if (height > 0) Box(Modifier.align(Alignment.TopEnd)) {
+                        TextButton(onClick = { menu = true }) {
+                            Text("${height}p" + if (dataSaver) " • Data Saver" else "", color = Color.White)
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            heights.forEach { h ->
+                                DropdownMenuItem(
+                                    text = { Text(if (h == cap) "${h}p ✓" else "${h}p") },
+                                    onClick = {
+                                        menu = false
+                                        cap = h
+                                        exo.capHeight(h)
+                                        val old = current
+                                        val next = PreviewSelector.choose(info.previews, h)?.takeIf { !it.adaptive }?.stream
+                                        if (old != null && !old.hls && !old.dash && next != null && next != old) {
+                                            val at = exo.currentPosition
+                                            resumeAt = at
+                                            ready = false
+                                            current = next
+                                            exo.setMediaSource(sourceFor(next), at)
+                                            exo.prepare()
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        Modifier.align(Alignment.Center),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.lg),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { seek(exo.currentPosition - 10_000) }) { Text("−10", color = Color.White) }
+                        Box(
+                            Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(Corners.pill))
+                                .background(Color.Black.copy(alpha = 0.6f))
+                                .clickable {
+                                    if (ended) exo.seekTo(0L)
+                                    if (playing) exo.pause() else exo.play()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                painterResource(if (playing) R.drawable.ic_player_pause else R.drawable.ic_player_play),
+                                contentDescription = stringResource(if (playing) R.string.preview_pause else R.string.preview_play),
+                                tint = Color.White,
+                                modifier = Modifier.size(32.dp)
+                            )
+                        }
+                        TextButton(onClick = { seek(exo.currentPosition + 10_000) }) { Text("+10", color = Color.White) }
+                    }
+                    if (duration > 0) Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = Spacing.md)) {
+                        Text(
+                            fmtDuration((position / 1000).toInt()) + " / " + fmtDuration((duration / 1000).toInt()),
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        Slider(
+                            value = dragging ?: (position.toFloat() / duration).coerceIn(0f, 1f),
+                            onValueChange = { dragging = it },
+                            onValueChangeFinished = {
+                                dragging?.let { seek((it * duration).toLong()) }
+                                dragging = null
+                            },
+                            modifier = Modifier.heightIn(max = 32.dp)
+                        )
+                    }
+                }
+            }
         }
     }
-}
-
-/**
- * Applies a new quality ceiling without a new analysis. Manifests keep adapting under the new ceiling; for a plain
- * file the best candidate under it is loaded and playback continues from the same second.
- */
-@OptIn(UnstableApi::class)
-private fun applyCap(
-    exo: ExoPlayer,
-    info: MediaInfo,
-    current: StreamSource?,
-    cap: Int,
-    build: (StreamSource) -> MediaSource,
-    onSwitched: (StreamSource) -> Unit
-) {
-    exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setMaxVideoSize(Int.MAX_VALUE, cap).build()
-    if (current == null || current.hls || current.dash) return
-    val next = PreviewSelector.choose(info.previews, cap)?.takeIf { !it.adaptive }?.stream ?: return
-    if (next == current) return
-    val pos = exo.currentPosition
-    val play = exo.playWhenReady
-    exo.setMediaSource(build(next), pos)
-    exo.prepare()
-    exo.playWhenReady = play
-    onSwitched(next)
 }

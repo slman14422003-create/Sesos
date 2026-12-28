@@ -168,4 +168,7 @@
     <string name="auto_convert_note">إن كان ترميز الفيديو أو الصوت غير مدعوم يُحوَّل قبل الحفظ، وقد يستغرق وقتًا على الأجهزة البطيئة</string>
     <string name="quick_download">تنزيل سريع</string>
     <string name="hide_background">متابعة في الخلفية</string>
+    <string name="preview_play">تشغيل</string>
+    <string name="preview_pause">إيقاف مؤقت</string>
+    <string name="tool_auto_download">بدء التنزيل فوراً عند مشاركة رابط</string>
 </resources>

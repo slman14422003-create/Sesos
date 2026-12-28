@@ -15,7 +15,9 @@ import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.VideoStream
 
 object FastYoutube {
-    private val skipped: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    // a playback failure turns the fast path off for a short while only, not until the app restarts
+    private val skipped = ConcurrentHashMap<String, Long>()
+    private const val SKIP_MS = 2 * 60_000L
 
     private object Http : Downloader() {
         override fun execute(request: Request): Response {
@@ -38,11 +40,11 @@ object FastYoutube {
     private val ready by lazy { NewPipe.init(Http) }
 
     fun skip(url: String) {
-        skipped.add(url)
+        skipped[url] = System.currentTimeMillis()
     }
 
     fun info(url: String, compat: Boolean): MediaInfo? {
-        if (url in skipped) return null
+        if (System.currentTimeMillis() - (skipped[url] ?: 0L) < SKIP_MS) return null
         return runCatching { load(url, compat) }
             .onFailure { DLog.w("fast youtube failed: ${it.javaClass.simpleName}") }
             .getOrNull()

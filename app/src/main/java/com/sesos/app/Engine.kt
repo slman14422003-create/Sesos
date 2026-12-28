@@ -401,11 +401,7 @@ object Engine {
     private fun quickPage(url: String): MediaInfo? {
         return try {
             val page = fbNormalize(url)
-            val conn = (URL(page).openConnection() as HttpURLConnection).apply {
-                setRequestProperty("User-Agent", DESKTOP_UA)
-                connectTimeout = 5_000; readTimeout = 5_000
-                instanceFollowRedirects = true
-            }
+            val conn = SafeHttp.open(page, DESKTOP_UA, 5_000, 5_000)
             val html = conn.inputStream.use { readCapped(it, 400_000) }
             val video = metaContent(html, "og:video") != null || metaContent(html, "og:video:url") != null ||
                 metaContent(html, "og:type")?.contains("video", ignoreCase = true) == true
@@ -649,10 +645,7 @@ object Engine {
                 emptyList(), false, false, url)
         }
         return try {
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                setRequestProperty("User-Agent", UA)
-                connectTimeout = 15000; readTimeout = 15000
-            }
+            val conn = SafeHttp.open(url, UA)
             val html = conn.inputStream.use { readCapped(it, 1_000_000) }
             val img = metaContent(html, "og:image") ?: return null
             val title = metaContent(html, "og:title") ?: "Sesos"
@@ -733,7 +726,8 @@ object Engine {
                 attempt++
             }
         }
-        clearInfo(info.pageUrl)
+        // a good analysis stays, so another quality of the same video starts without extracting again
+        if (lastError != null) clearInfo(info.pageUrl)
         lastError?.let { throw it }
         if (isYoutube(info.pageUrl)) markClientOk(clients.getOrNull(attempt))
         val files = outputs(tmpDir)
@@ -777,7 +771,7 @@ object Engine {
             req.addOption("--http-chunk-size", "10M")
             req.addOption("--throttled-rate", "100K")
         }
-        if (info.directUrl == null) applyAuthWith(req, info.pageUrl, authFor(info.pageUrl), true)
+        if (info.directUrl == null) applyAuthWith(req, info.pageUrl, authFor(info.pageUrl), all)
         val name = if (all) "%(playlist_index)s - %(title).70s [%(id)s].%(ext)s" else "%(title).70s [%(id)s].%(ext)s"
         req.addOption("-o", File(tmpDir, name).absolutePath)
         if (kind == Kind.VIDEO) {
@@ -806,10 +800,7 @@ object Engine {
 
     private fun downloadImage(info: MediaInfo, tmpDir: File, onProgress: (Float) -> Unit): File {
         val src = info.imageUrl?.takeIf { UrlUtils.isSafe(it) } ?: throw IllegalStateException("no image url")
-        val conn = (URL(src).openConnection() as HttpURLConnection).apply {
-            setRequestProperty("User-Agent", UA)
-            connectTimeout = 15000; readTimeout = 30000
-        }
+        val conn = SafeHttp.open(src, UA, 10_000, 30_000)
         val ext = when {
             conn.contentType?.contains("png") == true -> "png"
             conn.contentType?.contains("webp") == true -> "webp"

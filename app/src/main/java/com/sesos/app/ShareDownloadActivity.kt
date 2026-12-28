@@ -43,6 +43,6 @@ class ShareDownloadActivity : ComponentActivity() {
 
     private fun handle(i: Intent?) {
         val text = i?.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
-        vm.onSharedUrl(text)
+        vm.onSharedUrl(text, Automation.prefs(this).getBoolean("auto_download", true))
     }
 }

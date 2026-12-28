@@ -39,12 +39,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         downloadAll = false
         playerFailed = false
         playRetries = 0
+        autoStart = false
     }
 
-    fun onSharedUrl(shared: String) {
+    /** Set for a freshly shared link: the download starts as soon as the link has been read. */
+    private var autoStart = false
+
+    private fun autoDownload(i: MediaInfo) {
+        autoStart = false
+        if (UrlUtils.isPlaylistUrl(i.pageUrl)) return
+        // an image answer for a video link is only its cover: never download that by itself
+        val videoLink = Regex("/(reel|reels|videos|watch|shorts)([/?]|$)|fb\\.watch").containsMatchIn(i.pageUrl)
+        when {
+            i.hasVideo -> download(Kind.VIDEO, i.heights.filter { it <= 720 }.maxOrNull() ?: i.heights.minOrNull() ?: 720)
+            i.imageUrl != null -> if (!videoLink) download(Kind.IMAGE)
+            i.hasAudio -> download(Kind.AUDIO)
+        }
+    }
+
+    fun onSharedUrl(shared: String, auto: Boolean = false) {
         DLog.i("vm onSharedUrl url=$shared")
         resetForNewVideo()
         url = shared
+        autoStart = auto
         analyze()
     }
 
@@ -91,7 +108,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val r = full.await()
             done = true
             if (my != seq) return@launch
-            r.onSuccess { info = it }
+            r.onSuccess {
+                info = it
+                if (autoStart) autoDownload(it)
+            }
             r.onFailure { t ->
                 if (t !is CancellationException) ErrorReport.record(ErrorReport.ANALYZE_KEY, ErrorClassifier.classify(t), t, u)
                 // with the quick info on screen the download still works (it extracts again by itself)
