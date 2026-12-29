@@ -134,7 +134,7 @@ dependencies {
     // Sign-in opens the system browser (Custom Tabs), see LoginLauncher
     implementation("androidx.browser:browser:1.8.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     // yt-dlp engine (bundled Python + yt-dlp) and ffmpeg for merging / mp3 conversion
     implementation("io.github.junkfood02.youtubedl-android:library:$ytdlAndroid")
