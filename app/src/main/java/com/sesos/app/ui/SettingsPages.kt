@@ -58,17 +58,17 @@ internal fun AppUpdateCard() {
     var apk by remember { mutableStateOf<File?>(null) }
     var progress by remember { mutableFloatStateOf(0f) }
 
-    fun run(block: suspend () -> Unit) {
+    fun task(block: suspend () -> Unit) {
         busy = true
         status = null
         scope.launch {
             try { block() }
             catch (c: kotlinx.coroutines.CancellationException) { throw c }
-            catch (_: Exception) { status = R.string.update_failed }
+            catch (_: Exception) { status = R.string.app_update_failed }
             finally { busy = false }
         }
     }
-    fun check() = run {
+    fun check() = task {
         release = withContext(Dispatchers.IO) { AppUpdater.check(ctx) }
         if (release == null) status = R.string.update_latest
     }
@@ -92,7 +92,7 @@ internal fun AppUpdateCard() {
                 when {
                     r == null -> check()
                     file != null && file.exists() -> AppUpdater.install(ctx, file)
-                    else -> run {
+                    else -> task {
                         val got = withContext(Dispatchers.IO) { AppUpdater.download(ctx, r) { progress = it } }
                         apk = got
                         AppUpdater.install(ctx, got)

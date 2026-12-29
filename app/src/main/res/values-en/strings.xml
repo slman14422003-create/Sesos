@@ -180,7 +180,7 @@
     <string name="update_installed">Installed build: %1$d</string>
     <string name="update_new">New build available: %1$d</string>
     <string name="update_latest">You have the latest version</string>
-    <string name="update_failed">Update failed. Check your connection and try again.</string>
+    <string name="app_update_failed">Update failed. Check your connection and try again.</string>
     <string name="update_check">Check for updates</string>
     <string name="update_download">Download and install</string>
     <string name="update_install">Install</string>

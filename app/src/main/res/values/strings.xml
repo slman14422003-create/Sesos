@@ -180,7 +180,7 @@
     <string name="update_installed">نسختك الحالية: %1$d</string>
     <string name="update_new">يوجد تحديث جديد: %1$d</string>
     <string name="update_latest">عندك أحدث نسخة</string>
-    <string name="update_failed">تعذر التحديث. تأكد من الإنترنت وحاول مرة ثانية.</string>
+    <string name="app_update_failed">تعذر التحديث. تأكد من الإنترنت وحاول مرة ثانية.</string>
     <string name="update_check">التحقق من التحديثات</string>
     <string name="update_download">تنزيل وتثبيت</string>
     <string name="update_install">تثبيت</string>
