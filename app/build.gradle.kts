@@ -33,7 +33,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = 1
-        versionName = "1.0"
+        versionName = "1.0.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
         resValue("string", "ytdl_library_version", ytdlAndroid)
         // AGP 8.7 form of the locale filter (androidResources.localeFilters needs 8.8)
         resourceConfigurations += listOf("ar", "en")
@@ -104,7 +104,9 @@ androidComponents {
         variant.outputs.forEach { output ->
             val abi = output.filters.find { it.filterType == FilterConfiguration.FilterType.ABI }?.identifier
             val rank = when (abi) { "armeabi-v7a" -> 1; "arm64-v8a" -> 2; "x86" -> 3; "x86_64" -> 4; else -> 0 }
-            output.versionCode.set(10 + rank)
+            // grows with every CI run, so a newer release always installs over an older one
+            val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+            output.versionCode.set(build * 10 + rank)
         }
     }
 }

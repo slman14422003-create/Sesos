@@ -93,8 +93,11 @@ object CodecPolicy {
             val v = "bv*$h[vcodec^=avc1]"
             val a = "ba[acodec^=mp4a]"
             val prog = "b$h[vcodec^=avc1]"
-            return if (progressiveFirst) "$prog/$v+$a/$v+ba/b$h/bv*$h+ba/b"
-            else "$v[ext=mp4]+$a/$v+$a/$v+ba/$prog/bv*$h+ba/b$h/b"
+            // some sites (Facebook hd/sd) do not report a codec: try those before falling back to AV1/VP9
+            val cap = height?.let { "[height<=?$it]" } ?: ""
+            val unknown = "b$cap[vcodec!^=?av01][vcodec!^=?vp]"
+            return if (progressiveFirst) "$prog/$v+$a/$v+ba/$unknown/b$h/bv*$h+ba/b"
+            else "$v[ext=mp4]+$a/$v+$a/$v+ba/$prog/$unknown/bv*$h+ba/b$h/b"
         }
         val x = if (avoidAv1) "[vcodec!^=av01]" else ""
         return if (progressiveFirst) "b$h/bv*$h$x+ba/b"
@@ -190,7 +193,10 @@ object Transcoder {
     ): Run {
         val bin = ffmpeg(ctx) ?: return Run(-1, "ffmpeg not found")
         val pb = ProcessBuilder(listOf(bin.absolutePath) + args).redirectErrorStream(true)
-        val dirs = listOfNotNull(bin.parentFile?.absolutePath, ctx.applicationInfo.nativeLibraryDir)
+        // libffmpeg.so is only the launcher: its libraries (libavdevice...) are unpacked by youtubedl-android here
+        val packages = File(ctx.noBackupFilesDir, "youtubedl-android/packages")
+        val dirs = listOf("python", "ffmpeg", "aria2c").map { File(packages, "$it/usr/lib").absolutePath } +
+            listOfNotNull(bin.parentFile?.absolutePath, ctx.applicationInfo.nativeLibraryDir)
         pb.environment()["LD_LIBRARY_PATH"] = dirs.joinToString(":")
         pb.environment()["TMPDIR"] = ctx.cacheDir.absolutePath
         val p = pb.start()
@@ -249,7 +255,7 @@ object Transcoder {
             val safe = listOf("-profile:v", "main", "-level", "3.1", "-r", "30")
             val map = listOf("-map", "0:v:0", "-map", "0:a:0?")
             listOf(
-                common + map + scale + listOf("-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p") + safe + tail,
+                common + map + scale + listOf("-c:v", "libx264", "-preset", "ultrafast", "-crf", "25", "-pix_fmt", "yuv420p") + safe + tail,
                 common + map + scale + listOf("-c:v", "mpeg4", "-q:v", "4", "-pix_fmt", "yuv420p") + tail
             )
         }

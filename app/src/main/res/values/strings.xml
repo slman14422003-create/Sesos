@@ -170,5 +170,18 @@
     <string name="hide_background">متابعة في الخلفية</string>
     <string name="preview_play">تشغيل</string>
     <string name="preview_pause">إيقاف مؤقت</string>
-    <string name="tool_auto_download">بدء التنزيل فوراً عند مشاركة رابط</string>
+    <string name="share_choose">كيف بدك تحمّل؟</string>
+    <string name="share_quick">تحميل سريع (فوراً بالخلفية)</string>
+    <string name="share_normal">تحميل عادي (اختيار الجودة)</string>
+    <string name="page_updates">التحديثات</string>
+    <string name="page_appearance">المظهر واللغة</string>
+    <string name="page_downloads">التحميل</string>
+    <string name="update_app">تحديث التطبيق</string>
+    <string name="update_installed">نسختك الحالية: %1$d</string>
+    <string name="update_new">يوجد تحديث جديد: %1$d</string>
+    <string name="update_latest">عندك أحدث نسخة</string>
+    <string name="update_failed">تعذر التحديث. تأكد من الإنترنت وحاول مرة ثانية.</string>
+    <string name="update_check">التحقق من التحديثات</string>
+    <string name="update_download">تنزيل وتثبيت</string>
+    <string name="update_install">تثبيت</string>
 </resources>

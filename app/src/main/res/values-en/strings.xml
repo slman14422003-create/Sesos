@@ -170,5 +170,18 @@
     <string name="hide_background">Continue in background</string>
     <string name="preview_play">Play</string>
     <string name="preview_pause">Pause</string>
-    <string name="tool_auto_download">Start downloading as soon as a link is shared</string>
+    <string name="share_choose">How to download?</string>
+    <string name="share_quick">Quick download (background)</string>
+    <string name="share_normal">Normal download (pick quality)</string>
+    <string name="page_updates">Updates</string>
+    <string name="page_appearance">Appearance &amp; language</string>
+    <string name="page_downloads">Downloads</string>
+    <string name="update_app">App update</string>
+    <string name="update_installed">Installed build: %1$d</string>
+    <string name="update_new">New build available: %1$d</string>
+    <string name="update_latest">You have the latest version</string>
+    <string name="update_failed">Update failed. Check your connection and try again.</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_download">Download and install</string>
+    <string name="update_install">Install</string>
 </resources>

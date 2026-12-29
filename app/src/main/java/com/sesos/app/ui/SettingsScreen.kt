@@ -1,5 +1,14 @@
 package com.sesos.app.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Info
 import com.sesos.app.LocaleHelper
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.filled.Check
@@ -83,52 +92,65 @@ fun SettingsScreen(vm: MainViewModel) {
         try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "" } catch (_: Throwable) { "" }
     }
 
+    var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    BackHandler(enabled = page != null) { page = null }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = Spacing.lg, end = Spacing.lg, top = Spacing.sm, bottom = inset),
         verticalArrangement = Arrangement.spacedBy(Spacing.md)
     ) {
         item(key = "title") {
-            Text(
-                stringResource(R.string.settings_title),
-                style = MaterialTheme.typography.displaySmall,
-                modifier = Modifier.padding(top = Spacing.sm).semantics { heading() }
-            )
-        }
-
-        // 1. Appearance: language, colours, dark style, Performance mode
-        item(key = "appearance") {
-            AppearanceCard(lang) { code ->
-                lang = code
-                LocaleHelper.set(ctx, code)
-                activity?.recreate()
+            Column {
+                if (page != null) TextButton(onClick = { page = null }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
+                    Spacer(Modifier.width(Spacing.xs))
+                    Text(stringResource(R.string.settings_title))
+                }
+                Text(
+                    stringResource(page?.title ?: R.string.settings_title),
+                    style = MaterialTheme.typography.displaySmall,
+                    modifier = Modifier.padding(top = Spacing.sm).semantics { heading() }
+                )
             }
         }
-
-        // 2. Downloads
-        item(key = "downloads") { DownloadSettingsCard() }
-
-        // 3. Engine (yt-dlp)
-        item(key = "engine") { EngineCard(vm) }
-
-        item(key = "tools") {
-            androidx.compose.material3.Button(
-                onClick = { ctx.startActivity(android.content.Intent(ctx, com.sesos.app.ToolsActivity::class.java)) }
-            ) { androidx.compose.material3.Text(stringResource(R.string.tool_title)) }
-        }
-
-        // 4. Accounts
-        item(key = "accounts") {
-            AccountsCard(
-                sessions = sessions,
-                onLogin = { site -> LoginLauncher.open(ctx, site) },
-                onImport = { site -> importSite = site; picker.launch(arrayOf("*/*")) },
-                onLogout = { site -> CookieStore.logout(site) }
-            )
-        }
-
-        // 5. About (storage note + version)
-        item(key = "about") {
+        fun entry(p: SettingsPage) = SettingsEntry(p.title, p.icon, Color(p.color)) { page = p }
+        when (page) {
+            null -> {
+                item(key = "g1") { SettingsGroup(listOf(entry(SettingsPage.UPDATES))) }
+                item(key = "g2") {
+                    SettingsGroup(listOf(entry(SettingsPage.APPEARANCE), entry(SettingsPage.DOWNLOADS), entry(SettingsPage.ACCOUNTS)))
+                }
+                item(key = "g3") {
+                    SettingsGroup(listOf(
+                        SettingsEntry(R.string.tool_title, Icons.Filled.Build, Color(0xFF8E8E93)) {
+                            ctx.startActivity(android.content.Intent(ctx, com.sesos.app.ToolsActivity::class.java))
+                        },
+                        entry(SettingsPage.ABOUT)
+                    ))
+                }
+            }
+            SettingsPage.UPDATES -> {
+                item(key = "app") { AppUpdateCard() }
+                item(key = "engine") { EngineCard(vm) }
+            }
+            SettingsPage.APPEARANCE -> item(key = "appearance") {
+                AppearanceCard(lang) { code ->
+                    lang = code
+                    LocaleHelper.set(ctx, code)
+                    activity?.recreate()
+                }
+            }
+            SettingsPage.DOWNLOADS -> item(key = "downloads") { DownloadSettingsCard() }
+            SettingsPage.ACCOUNTS -> item(key = "accounts") {
+                AccountsCard(
+                    sessions = sessions,
+                    onLogin = { site -> LoginLauncher.open(ctx, site) },
+                    onImport = { site -> importSite = site; picker.launch(arrayOf("*/*")) },
+                    onLogout = { site -> CookieStore.logout(site) }
+                )
+            }
+            SettingsPage.ABOUT -> item(key = "about") {
             SettingsCard(stringResource(R.string.about_section)) {
                 Text("Sesos", style = MaterialTheme.typography.titleMedium)
                 if (version.isNotBlank()) Text(
@@ -142,6 +164,7 @@ fun SettingsScreen(vm: MainViewModel) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
             }
         }
     }
@@ -218,4 +241,12 @@ private fun AccountsCard(
             }
         }
     }
+}
+
+private enum class SettingsPage(val title: Int, val icon: ImageVector, val color: Long) {
+    UPDATES(R.string.page_updates, Icons.Filled.Refresh, 0xFFFF3B30),
+    APPEARANCE(R.string.page_appearance, Icons.Filled.Face, 0xFF007AFF),
+    DOWNLOADS(R.string.page_downloads, Icons.Filled.Settings, 0xFF34C759),
+    ACCOUNTS(R.string.accounts, Icons.Filled.Person, 0xFFFF9500),
+    ABOUT(R.string.about_section, Icons.Filled.Info, 0xFF5856D6)
 }

@@ -1,5 +1,8 @@
 package com.sesos.app
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.Context
@@ -38,21 +41,26 @@ class ToolsActivity : ComponentActivity() {
 
     @Composable
     private fun Content() {
-        var link by remember { mutableStateOf("") }
+        var link by rememberSaveable { mutableStateOf("") }
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) runCatching {
-                contentResolver.openInputStream(uri)!!.bufferedReader().use { reader ->
-                    val buffer = CharArray(500_000)
-                    var size = 0
-                    while (size < buffer.size) {
-                        val n = reader.read(buffer, size, buffer.size - size)
-                        if (n < 0) break
-                        size += n
+            // reading a large list on the main thread froze the screen
+            if (uri != null) lifecycleScope.launch {
+                runCatching {
+                    val links = withContext(Dispatchers.IO) {
+                        contentResolver.openInputStream(uri)!!.bufferedReader().use { reader ->
+                            val buffer = CharArray(500_000)
+                            var size = 0
+                            while (size < buffer.size) {
+                                val n = reader.read(buffer, size, buffer.size - size)
+                                if (n < 0) break
+                                size += n
+                            }
+                            BatchLinks.parse(String(buffer, 0, size))
+                        }
                     }
-                    val count = BatchLinks.parse(String(buffer, 0, size)).count { Automation.queue(applicationContext, it) }
-                    toast(getString(R.string.tool_added, count))
-                }
-            }.onFailure { toast(getString(R.string.tool_failed)) }
+                    toast(getString(R.string.tool_added, links.count { Automation.queue(applicationContext, it) }))
+                }.onFailure { toast(getString(R.string.tool_failed)) }
+            }
         }
         Column(
             Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -73,7 +81,6 @@ class ToolsActivity : ComponentActivity() {
                 }
             }
             Toggle("subtitles", R.string.tool_subtitles)
-            Toggle("auto_download", R.string.tool_auto_download, true)
             Toggle("sponsor", R.string.tool_sponsor)
             Toggle("metadata", R.string.tool_metadata)
             var fragments by remember { mutableIntStateOf(Automation.prefs(this@ToolsActivity).getInt("fragments", 4)) }

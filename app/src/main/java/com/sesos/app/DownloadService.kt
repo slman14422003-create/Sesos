@@ -256,7 +256,8 @@ class DownloadService : Service() {
                     } else done
                     output = converted
                 } catch (f: DownloadFailure) {
-                    if (compatRetried || info.directUrl != null) throw f
+                    // already in compatibility mode (or ffmpeg cannot run): downloading the same file again only wastes time
+                    if (compatRetried || info.directUrl != null || CodecPolicy.useCompat(id) || Transcoder.ffmpegBroken) throw f
                     compatRetried = true
                     DLog.w("conversion failed, retrying in compatibility mode id=$id")
                     CodecPolicy.forceCompat(id)
@@ -265,6 +266,10 @@ class DownloadService : Service() {
                 }
             }
             val ready = output!!
+            if (req.info.title == android.net.Uri.parse(req.info.pageUrl).host) {
+                val real = ready.first().nameWithoutExtension.substringBeforeLast(" [")
+                DownloadCenter.update(id) { it.copy(title = real) }
+            }
             var last: Pair<android.net.Uri, String>? = null
             for (f in ready) last = MediaSaver.save(this@DownloadService, f, req.kind)
             DownloadCenter.done(id, last?.first?.toString(), last?.second)
